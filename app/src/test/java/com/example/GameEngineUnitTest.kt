@@ -114,4 +114,26 @@ class GameEngineUnitTest {
         // Risk taker splurges on top Luxury Estate when within buying + credit reach
         assertEquals("Beverly Grand Estate", GameEngine.chooseBotHouse(riskBot, RoadOfFortuneBoard.luxuryHouses)?.name)
     }
+
+    @Test
+    fun lifeEventCutsceneClassifierMapsCategories() {
+        assertEquals(
+            com.example.model.CutsceneCategory.CAR_REPAIR,
+            GameEngine.classifyLifeEventCutscene(
+                com.example.model.LifeEventCard("Hybrid Tune-Up", "Scheduled car maintenance", -10_000)
+            )
+        )
+        assertEquals(
+            com.example.model.CutsceneCategory.PAYDAY_GOLD,
+            GameEngine.classifyLifeEventCutscene(
+                com.example.model.LifeEventCard("Found Buried Treasure!", "Collector buys antique", 80_000)
+            )
+        )
+        assertEquals(
+            com.example.model.CutsceneCategory.TAX_OR_LOAN,
+            GameEngine.classifyLifeEventCutscene(
+                com.example.model.LifeEventCard("Medical Co-Pay", "Routine hospital bill", -12_000)
+            )
+        )
+    }
 }

@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.BackgroundMusic
 import com.example.audio.SoundEffects
 import com.example.data.GameRepository
 import com.example.game.GameEngine
@@ -10,7 +11,9 @@ import com.example.game.RoadOfFortuneBoard
 import com.example.model.BotPersonality
 import com.example.model.CarColor
 import com.example.model.CareerOption
+import com.example.model.CutsceneCategory
 import com.example.model.DriverGender
+import com.example.model.EventCutsceneData
 import com.example.model.GameRoom
 import com.example.model.HairStyle
 import com.example.model.HouseOption
@@ -19,6 +22,7 @@ import com.example.model.PendingDecision
 import com.example.model.PlayerState
 import com.example.model.RoomStatus
 import com.example.model.SkinTone
+import com.example.model.TileType
 import com.example.model.UserStats
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -49,11 +53,14 @@ data class MultiplayerLocalState(
     val isBusy: Boolean = false,
     val errorMessage: String? = null,
     val pendingDecision: PendingDecision? = null,
+    val activeCutscene: EventCutsceneData? = null,
     val isSpinning: Boolean = false,
     val isMoving: Boolean = false,
     val fastBotSpeed: Boolean = false,
     val fastSpinTurbo: Boolean = false,
     val isMuted: Boolean = false,
+    val isMusicMuted: Boolean = false,
+    val musicVolume: Float = 0.55f,
     val confettiBurstId: Int = 0,
     val statsRecordedForRoom: String? = null
 )
@@ -65,12 +72,20 @@ class MultiplayerViewModel(
     val currentDisplayName: String
 ) : ViewModel() {
 
-    private val _localState = MutableStateFlow(MultiplayerLocalState(isMuted = SoundEffects.isMuted))
+    private val _localState = MutableStateFlow(
+        MultiplayerLocalState(
+            isMuted = SoundEffects.isMuted,
+            isMusicMuted = BackgroundMusic.isMuted,
+            musicVolume = BackgroundMusic.volume
+        )
+    )
     val localState: StateFlow<MultiplayerLocalState> = _localState.asStateFlow()
 
     private val _activeRoomCode = MutableStateFlow<String?>(null)
     private var botDriverJob: Job? = null
     private var lastObservedTurnNumber: Int = -1
+    private var nextCutsceneId: Long = 1L
+    private var pendingCutsceneCommit: (() -> Unit)? = null
 
     val userStats: StateFlow<UiState<UserStats?>> = repository.observeUserStats(currentUserId)
         .map<UserStats?, UiState<UserStats?>> { UiState.Success(it) }
@@ -184,10 +199,44 @@ class MultiplayerViewModel(
         _localState.update { it.copy(isMuted = SoundEffects.isMuted) }
     }
 
+    fun toggleMusicMute() {
+        BackgroundMusic.ensureStartedOnFirstInteraction()
+        BackgroundMusic.setMuted(!BackgroundMusic.isMuted)
+        _localState.update { it.copy(isMusicMuted = BackgroundMusic.isMuted) }
+    }
+
+    fun setMusicVolume(volume: Float) {
+        BackgroundMusic.ensureStartedOnFirstInteraction()
+        BackgroundMusic.setVolume(volume)
+        if (BackgroundMusic.isMuted && volume > 0.02f) {
+            BackgroundMusic.setMuted(false)
+        }
+        _localState.update {
+            it.copy(
+                musicVolume = BackgroundMusic.volume,
+                isMusicMuted = BackgroundMusic.isMuted
+            )
+        }
+    }
+
+    fun dismissCutscene(room: GameRoom?) {
+        val state = _localState.value
+        if (state.activeCutscene == null) return
+        _localState.update { it.copy(activeCutscene = null) }
+        if (state.pendingDecision is PendingDecision.LifeEventReveal && room != null) {
+            resolveLifeEvent(room)
+        } else {
+            val action = pendingCutsceneCommit
+            pendingCutsceneCommit = null
+            action?.invoke()
+        }
+    }
+
     fun openRoom(roomCode: String) {
         lastObservedTurnNumber = -1
+        pendingCutsceneCommit = null
         _activeRoomCode.value = roomCode
-        _localState.update { it.copy(activeRoomCode = roomCode, pendingDecision = null, errorMessage = null) }
+        _localState.update { it.copy(activeRoomCode = roomCode, pendingDecision = null, activeCutscene = null, errorMessage = null) }
     }
 
     fun createPrivateRoom(
@@ -350,8 +399,9 @@ class MultiplayerViewModel(
 
     fun leaveCurrentRoom(room: GameRoom?) {
         botDriverJob?.cancel()
+        pendingCutsceneCommit = null
         _activeRoomCode.value = null
-        _localState.update { it.copy(activeRoomCode = null, pendingDecision = null) }
+        _localState.update { it.copy(activeRoomCode = null, pendingDecision = null, activeCutscene = null) }
         if (room != null && room.statusEnum == RoomStatus.WAITING) {
             viewModelScope.launch {
                 repository.leaveWaitingRoom(room)
@@ -384,6 +434,7 @@ class MultiplayerViewModel(
     }
 
     fun onSpinStarted() {
+        BackgroundMusic.ensureStartedOnFirstInteraction()
         _localState.update { it.copy(isSpinning = true) }
     }
 
@@ -396,13 +447,41 @@ class MultiplayerViewModel(
             val finishedSoFar = room.players.count { it.finished }
             val result = GameEngine.advancePlayer(active, spin, finishedSoFar)
 
+            SoundEffects.playEngineHum(if (_localState.value.fastSpinTurbo) 260 else 460)
             if (result.paydaysCollected > 0) SoundEffects.playPaydayChime()
             if (result.retirementBonus > 0) SoundEffects.playMilestoneFanfare()
 
             val updatedPlayers = room.players.map { if (it.id == result.updatedPlayer.id) result.updatedPlayer else it }
             val updatedLogs = (room.logs + result.logMessage).takeLast(35)
 
-            if (result.pendingDecision != null) {
+            val decision = result.pendingDecision
+            if (decision is PendingDecision.LifeEventReveal) {
+                repository.commitTurnState(
+                    roomCode = room.roomCode,
+                    players = updatedPlayers,
+                    currentTurnIndex = room.currentTurnIndex,
+                    turnNumber = room.turnNumber,
+                    lastSpin = spin,
+                    banner = result.logMessage,
+                    logs = updatedLogs,
+                    status = RoomStatus.PLAYING
+                )
+                val card = decision.card
+                val cutscene = EventCutsceneData(
+                    id = nextCutsceneId++,
+                    category = GameEngine.classifyLifeEventCutscene(card),
+                    title = card.title,
+                    subtitle = card.description,
+                    cashDelta = card.cashDelta
+                )
+                _localState.update {
+                    it.copy(
+                        isMoving = false,
+                        pendingDecision = decision,
+                        activeCutscene = cutscene
+                    )
+                }
+            } else if (decision != null) {
                 // Commit intermediate movement & wait for human modal selection before advancing turn
                 repository.commitTurnState(
                     roomCode = room.roomCode,
@@ -414,15 +493,66 @@ class MultiplayerViewModel(
                     logs = updatedLogs,
                     status = RoomStatus.PLAYING
                 )
-                _localState.update { it.copy(isMoving = false, pendingDecision = result.pendingDecision) }
+                _localState.update { it.copy(isMoving = false, pendingDecision = decision) }
             } else {
-                _localState.update {
-                    it.copy(
-                        isMoving = false,
-                        confettiBurstId = if (result.retirementBonus > 0) it.confettiBurstId + 1 else it.confettiBurstId
+                val cashDelta = result.updatedPlayer.cash - active.cash
+                val cutscene = when {
+                    result.retirementBonus > 0 -> EventCutsceneData(
+                        id = nextCutsceneId++,
+                        category = CutsceneCategory.PAYDAY_GOLD,
+                        title = "Retirement Bonus!",
+                        subtitle = "Finished #${result.updatedPlayer.finishOrder} at Retirement Estates!",
+                        cashDelta = result.retirementBonus
                     )
+                    result.taxPaid > 0 -> EventCutsceneData(
+                        id = nextCutsceneId++,
+                        category = CutsceneCategory.TAX_OR_LOAN,
+                        title = "Taxes Due",
+                        subtitle = "Annual income tax assessment settled.",
+                        cashDelta = -result.taxPaid
+                    )
+                    result.paydaysCollected > 0 || (result.landedTileType == TileType.PAYDAY && cashDelta > 0) -> EventCutsceneData(
+                        id = nextCutsceneId++,
+                        category = CutsceneCategory.PAYDAY_GOLD,
+                        title = if (result.paydaysCollected > 1) "${result.paydaysCollected}x Payday Streak!" else "Payday Collected!",
+                        subtitle = "Salary paycheck deposited into your account.",
+                        cashDelta = cashDelta.coerceAtLeast(10_000)
+                    )
+                    else -> null
                 }
-                commitAndAdvanceTurn(room, updatedPlayers, spin, result.logMessage, updatedLogs)
+                if (cutscene != null) {
+                    // Commit player movement right away so the 3D car glides smoothly while the card flips
+                    repository.commitTurnState(
+                        roomCode = room.roomCode,
+                        players = updatedPlayers,
+                        currentTurnIndex = room.currentTurnIndex,
+                        turnNumber = room.turnNumber,
+                        lastSpin = spin,
+                        banner = result.logMessage,
+                        logs = updatedLogs,
+                        status = RoomStatus.PLAYING
+                    )
+                    pendingCutsceneCommit = {
+                        viewModelScope.launch {
+                            commitAndAdvanceTurn(room, updatedPlayers, spin, result.logMessage, updatedLogs)
+                        }
+                    }
+                    _localState.update {
+                        it.copy(
+                            isMoving = false,
+                            activeCutscene = cutscene,
+                            confettiBurstId = if (result.retirementBonus > 0) it.confettiBurstId + 1 else it.confettiBurstId
+                        )
+                    }
+                } else {
+                    _localState.update {
+                        it.copy(
+                            isMoving = false,
+                            confettiBurstId = if (result.retirementBonus > 0) it.confettiBurstId + 1 else it.confettiBurstId
+                        )
+                    }
+                    commitAndAdvanceTurn(room, updatedPlayers, spin, result.logMessage, updatedLogs)
+                }
             }
         }
     }
@@ -440,7 +570,14 @@ class MultiplayerViewModel(
         if (active.id != currentUserId) return
         val (updated, msg) = GameEngine.applyMarriage(active, giftSpin)
         SoundEffects.playMilestoneFanfare()
-        finishHumanDecision(room, updated, msg, confetti = true)
+        val cutscene = EventCutsceneData(
+            id = nextCutsceneId++,
+            category = CutsceneCategory.MARRIAGE,
+            title = "Just Married!",
+            subtitle = "Spun $giftSpin for wedding gifts & added spouse peg!",
+            cashDelta = updated.cash - active.cash
+        )
+        finishHumanDecisionWithCutscene(room, updated, msg, confetti = true, cutscene = cutscene)
     }
 
     fun resolveHousePurchase(room: GameRoom, house: HouseOption?) {
@@ -456,7 +593,15 @@ class MultiplayerViewModel(
         if (active.id != currentUserId) return
         val (updated, msg) = GameEngine.applyFamilySpin(active, spin)
         SoundEffects.playMilestoneFanfare()
-        finishHumanDecision(room, updated, msg, confetti = true)
+        val isPet = updated.hasPet && !active.hasPet
+        val cutscene = EventCutsceneData(
+            id = nextCutsceneId++,
+            category = if (isPet) CutsceneCategory.FAMILY_PET else CutsceneCategory.FAMILY_KID,
+            title = if (isPet) "Adopted a Golden Pup!" else if (spin >= 8) "It's Twins!" else "Welcome Baby!",
+            subtitle = if (isPet) "Added pet peg & +$10,000 net worth bonus!" else "Added family peg & +$25,000 bonus per child!",
+            cashDelta = 0
+        )
+        finishHumanDecisionWithCutscene(room, updated, msg, confetti = true, cutscene = cutscene)
     }
 
     fun resolveLifeEvent(room: GameRoom) {
@@ -472,17 +617,59 @@ class MultiplayerViewModel(
         val active = room.players.getOrNull(room.currentTurnIndex) ?: return
         if (active.id != currentUserId) return
         val (updated, msg) = GameEngine.applyStockInvestment(active, invest, spin)
-        val gained = updated.cash >= active.cash
-        SoundEffects.playEventPop(gained)
-        finishHumanDecision(room, updated, msg, confetti = gained && updated.cash - active.cash >= 25_000)
+        val delta = updated.cash - active.cash
+        SoundEffects.playEventPop(delta >= 0)
+        val cutscene = EventCutsceneData(
+            id = nextCutsceneId++,
+            category = CutsceneCategory.STOCK_MARKET,
+            title = if (invest) "Stock Market Spin: $spin" else "Safe Bond Dividend",
+            subtitle = if (invest) "Portfolio return settled after $20K stake." else "Guaranteed fixed-income payout!",
+            cashDelta = delta
+        )
+        finishHumanDecisionWithCutscene(room, updated, msg, confetti = delta >= 25_000, cutscene = cutscene)
     }
 
     fun resolveNightSchool(room: GameRoom, enroll: Boolean) {
         val active = room.players.getOrNull(room.currentTurnIndex) ?: return
         if (active.id != currentUserId) return
         val (updated, msg) = GameEngine.applyNightSchool(active, enroll)
-        if (enroll) SoundEffects.playMilestoneFanfare() else SoundEffects.playButtonClick()
-        finishHumanDecision(room, updated, msg, confetti = enroll)
+        if (enroll) {
+            SoundEffects.playMilestoneFanfare()
+            val cutscene = EventCutsceneData(
+                id = nextCutsceneId++,
+                category = CutsceneCategory.NIGHT_SCHOOL,
+                title = "Night School Graduate!",
+                subtitle = "Earned +$20,000/payday raise (${GameEngine.formatMoney(updated.salary)})!",
+                cashDelta = -20_000
+            )
+            finishHumanDecisionWithCutscene(room, updated, msg, confetti = true, cutscene = cutscene)
+        } else {
+            SoundEffects.playButtonClick()
+            finishHumanDecision(room, updated, msg, confetti = false)
+        }
+    }
+
+    private fun finishHumanDecisionWithCutscene(
+        room: GameRoom,
+        updated: PlayerState,
+        msg: String,
+        confetti: Boolean,
+        cutscene: EventCutsceneData
+    ) {
+        val updatedPlayers = room.players.map { if (it.id == updated.id) updated else it }
+        val updatedLogs = (room.logs + msg).takeLast(35)
+        pendingCutsceneCommit = {
+            viewModelScope.launch {
+                commitAndAdvanceTurn(room, updatedPlayers, room.lastSpin, msg, updatedLogs)
+            }
+        }
+        _localState.update {
+            it.copy(
+                pendingDecision = null,
+                activeCutscene = cutscene,
+                confettiBurstId = if (confetti) it.confettiBurstId + 1 else it.confettiBurstId
+            )
+        }
     }
 
     private fun finishHumanDecision(room: GameRoom, updated: PlayerState, msg: String, confetti: Boolean) {
@@ -491,6 +678,7 @@ class MultiplayerViewModel(
         _localState.update {
             it.copy(
                 pendingDecision = null,
+                activeCutscene = null,
                 confettiBurstId = if (confetti) it.confettiBurstId + 1 else it.confettiBurstId
             )
         }

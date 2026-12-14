@@ -29,14 +29,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.audio.BackgroundMusic
 import com.example.data.GameRepository
 import com.example.data.attemptAutoSignIn
 import com.example.data.onGoogleSignInClicked
@@ -78,11 +84,24 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun RoadOfFortuneApp() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var currentScreen by remember { mutableStateOf(AppScreen.HOME) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> BackgroundMusic.onAppForeground()
+                Lifecycle.Event.ON_PAUSE -> BackgroundMusic.onAppBackground()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -104,7 +123,21 @@ fun RoadOfFortuneApp() {
 
     val soloViewModel: SoloGameViewModel = viewModel()
 
-    when (currentScreen) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.any { it.pressed }) {
+                            BackgroundMusic.ensureStartedOnFirstInteraction()
+                        }
+                    }
+                }
+            }
+    ) {
+        when (currentScreen) {
         AppScreen.HOME -> {
             val user = currentUser
             if (user == null) {
@@ -180,17 +213,24 @@ fun RoadOfFortuneApp() {
                     lastActionBanner = soloState.lastActionBanner,
                     logs = soloState.logs,
                     pendingDecision = soloState.pendingDecision,
+                    activeCutscene = soloState.activeCutscene,
                     canSpinNow = soloState.isHumanTurn && !soloState.isMoving && !soloState.isBotThinking,
                     isSpinning = soloState.isSpinning,
+                    isTurnAnimating = soloState.isSpinning || soloState.isMoving,
                     waitingLabel = if (soloState.isBotThinking) "${active?.name ?: "Bot"} Thinking..." else "Moving...",
                     fastBotSpeed = soloState.fastBotSpeed,
                     fastSpinTurbo = soloState.fastSpinTurbo,
                     isMuted = soloState.isMuted,
+                    isMusicMuted = soloState.isMusicMuted,
+                    musicVolume = soloState.musicVolume,
                     confettiBurstId = soloState.confettiBurstId,
                     onBack = { currentScreen = AppScreen.HOME },
                     onToggleFastBot = { soloViewModel.toggleFastBotSpeed() },
                     onToggleTurbo = { soloViewModel.toggleTurboSpin() },
                     onToggleMute = { soloViewModel.toggleMute() },
+                    onToggleMusicMute = { soloViewModel.toggleMusicMute() },
+                    onMusicVolumeChange = { vol -> soloViewModel.setMusicVolume(vol) },
+                    onDismissCutscene = { soloViewModel.dismissCutscene() },
                     onSpinStarted = { soloViewModel.onSpinStarted() },
                     onSpinResult = { spin -> soloViewModel.onSpinResult(spin) },
                     onChooseStartPath = { choice -> soloViewModel.chooseStartPath(choice) },
@@ -236,6 +276,7 @@ fun RoadOfFortuneApp() {
             }
         }
     }
+    }
 }
 
 private fun displayNameOrEmail(user: FirebaseUser): String {
@@ -276,8 +317,10 @@ private fun MultiplayerCoordinator(
                 lastActionBanner = activeRoom.lastActionBanner,
                 logs = activeRoom.logs,
                 pendingDecision = localState.pendingDecision,
+                activeCutscene = localState.activeCutscene,
                 canSpinNow = isMyTurn && !localState.isMoving,
                 isSpinning = localState.isSpinning,
+                isTurnAnimating = localState.isSpinning || localState.isMoving,
                 waitingLabel = if (activePlayer?.bot == true) {
                     "${activePlayer.name} Thinking..."
                 } else {
@@ -286,11 +329,16 @@ private fun MultiplayerCoordinator(
                 fastBotSpeed = localState.fastBotSpeed,
                 fastSpinTurbo = localState.fastSpinTurbo,
                 isMuted = localState.isMuted,
+                isMusicMuted = localState.isMusicMuted,
+                musicVolume = localState.musicVolume,
                 confettiBurstId = localState.confettiBurstId,
                 onBack = { viewModel.leaveCurrentRoom(null) },
                 onToggleFastBot = { viewModel.toggleFastBotSpeed() },
                 onToggleTurbo = { viewModel.toggleTurboSpin() },
                 onToggleMute = { viewModel.toggleMute() },
+                onToggleMusicMute = { viewModel.toggleMusicMute() },
+                onMusicVolumeChange = { vol -> viewModel.setMusicVolume(vol) },
+                onDismissCutscene = { viewModel.dismissCutscene(activeRoom) },
                 onSpinStarted = { viewModel.onSpinStarted() },
                 onSpinResult = { spin -> viewModel.onSpinResult(activeRoom, spin) },
                 onChooseStartPath = { choice -> viewModel.chooseStartPath(activeRoom, choice) },

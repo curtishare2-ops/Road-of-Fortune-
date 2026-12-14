@@ -28,6 +28,8 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.MusicOff
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,12 +61,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.audio.BackgroundMusic
 import com.example.audio.SoundEffects
 import com.example.data.onGoogleSignInClicked
 import com.example.data.signOutUser
 import com.example.game.GameEngine
 import com.example.model.UserStats
 import com.example.ui.components.ColorfulTileLogo
+import com.example.ui.components.HexagonalActionBadge
 import com.google.firebase.auth.FirebaseUser
 
 @Composable
@@ -81,6 +85,7 @@ fun HomeScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     var isSigningIn by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
+    var isMusicMuted by remember { mutableStateOf(BackgroundMusic.isMuted) }
 
     Box(
         modifier = modifier
@@ -134,6 +139,26 @@ fun HomeScreen(
                                     )
                                 )
                         )
+                        HexagonalActionBadge(
+                            onClick = {
+                                BackgroundMusic.ensureStartedOnFirstInteraction()
+                                isMusicMuted = !isMusicMuted
+                                BackgroundMusic.setMuted(isMusicMuted)
+                            },
+                            size = 42.dp,
+                            fillColor = if (isMusicMuted) Color(0xFF64748B) else Color(0xFF7C3AED),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp)
+                                .testTag("home_music_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (isMusicMuted) Icons.Rounded.MusicOff else Icons.Rounded.MusicNote,
+                                contentDescription = if (isMusicMuted) "Unmute music" else "Mute music",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
@@ -191,6 +216,7 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.height(14.dp))
                         Button(
                             onClick = {
+                                BackgroundMusic.ensureStartedOnFirstInteraction()
                                 SoundEffects.playButtonClick()
                                 onPlaySoloClicked()
                             },

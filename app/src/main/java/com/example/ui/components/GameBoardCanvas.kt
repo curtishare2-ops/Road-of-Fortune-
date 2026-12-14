@@ -2,8 +2,7 @@ package com.example.ui.components
 
 import android.graphics.Paint
 import android.graphics.Typeface
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -29,11 +28,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -49,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
+import com.example.game.GameEngine
 import com.example.game.RoadOfFortuneBoard
 import com.example.model.PlayerState
 import com.example.ui.threed.Camera3D
@@ -57,9 +61,12 @@ import com.example.ui.threed.Vec3
 import com.example.ui.threed.emitCar3D
 import com.example.ui.threed.emitWorld3D
 import com.example.ui.threed.projectCarBadgeOffset
+import com.example.ui.threed.projectFloatingPopupOffset
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -70,12 +77,30 @@ private enum class CameraMode {
     FREE
 }
 
+private class CarMotionState(
+    var x: Float,
+    var y: Float,
+    var z: Float,
+    var yawRad: Float,
+    var wheelSpinRad: Float = 0f,
+    var bounceY: Float = 0f,
+    var rollRad: Float = 0f
+)
+
+private data class FloatingCashPopup(
+    val id: Long,
+    val amount: Int,
+    val worldPos: Vec3,
+    val ageSec: Float = 0f
+)
+
 @Composable
 fun GameBoardCanvas(
     players: List<PlayerState>,
     activePlayerIndex: Int,
     modifier: Modifier = Modifier,
     fastMode: Boolean = false,
+    isTurnAnimating: Boolean = false,
     topHudClearance: Dp = 150.dp,
     bottomDockClearance: Dp = 150.dp
 ) {
@@ -117,109 +142,138 @@ fun GameBoardCanvas(
     var camTargetX by remember { mutableFloatStateOf(activeTile.worldX) }
     var camTargetY by remember { mutableFloatStateOf(activeTile.worldY) }
     var camTargetZ by remember { mutableFloatStateOf(activeTile.worldZ) }
-    var camDistance by remember { mutableFloatStateOf(490f) }
-    var camPitch by remember { mutableFloatStateOf(42f) }
-    var camYaw by remember { mutableFloatStateOf(-24f) }
+    var camDistance by remember { mutableFloatStateOf(440f) }
+    var camPitch by remember { mutableFloatStateOf(38f) }
+    var camYaw by remember {
+        mutableFloatStateOf(Math.toDegrees(activeTile.yawRad.toDouble()).toFloat() + 24f)
+    }
+    var animTimeSec by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(activeTile.index, cameraMode) {
-        when (cameraMode) {
-            CameraMode.AUTO_FOLLOW -> {
-                camTargetX = activeTile.worldX
-                camTargetY = activeTile.worldY
-                camTargetZ = activeTile.worldZ
-                camDistance = 490f
-                camPitch = 42f
-                camYaw = -24f
-            }
-            CameraMode.OVERVIEW -> {
-                camTargetX = 0f
-                camTargetY = 0f
-                camTargetZ = -40f
-                camDistance = 2380f
-                camPitch = 70f
-                camYaw = -14f
-            }
-            CameraMode.FREE -> Unit
+    // Automatically snap back from Overview / Free inspection to Chase Camera when spin or drive begins
+    LaunchedEffect(isTurnAnimating) {
+        if (isTurnAnimating && cameraMode != CameraMode.AUTO_FOLLOW) {
+            cameraMode = CameraMode.AUTO_FOLLOW
         }
     }
 
-    val animCamX by animateFloatAsState(
-        targetValue = camTargetX,
-        animationSpec = spring(stiffness = 220f, dampingRatio = 0.88f),
-        label = "cam3d_x"
-    )
-    val animCamY by animateFloatAsState(
-        targetValue = camTargetY,
-        animationSpec = spring(stiffness = 220f, dampingRatio = 0.88f),
-        label = "cam3d_y"
-    )
-    val animCamZ by animateFloatAsState(
-        targetValue = camTargetZ,
-        animationSpec = spring(stiffness = 220f, dampingRatio = 0.88f),
-        label = "cam3d_z"
-    )
-    val animDist by animateFloatAsState(
-        targetValue = camDistance,
-        animationSpec = spring(stiffness = 210f, dampingRatio = 0.88f),
-        label = "cam3d_dist"
-    )
-    val animPitch by animateFloatAsState(
-        targetValue = camPitch,
-        animationSpec = spring(stiffness = 210f, dampingRatio = 0.88f),
-        label = "cam3d_pitch"
-    )
-    val animYaw by animateFloatAsState(
-        targetValue = camYaw,
-        animationSpec = spring(stiffness = 210f, dampingRatio = 0.88f),
-        label = "cam3d_yaw"
-    )
+    // Smooth per-player 3D kinematic states & floating 3D cash popups
+    val carStates = remember { mutableStateMapOf<String, CarMotionState>() }
+    val previousCash = remember { mutableStateMapOf<String, Int>() }
+    val popups = remember { mutableStateListOf<FloatingCashPopup>() }
+    var nextPopupId by remember { mutableStateOf(1L) }
 
-    // Smoothly interpolate each player's 3D world position and road yaw
-    val carStiffness = if (fastMode) 520f else 320f
-    val animatedCarStates = players.map { player ->
-        val tile = RoadOfFortuneBoard.getTile(player.tileIndex)
-        val sameTilePlayers = players.filter { it.tileIndex == player.tileIndex }
-        val slotIdx = sameTilePlayers.indexOfFirst { it.id == player.id }.coerceAtLeast(0)
-        val lateralOffset = if (sameTilePlayers.size <= 1) 0f else ((slotIdx - (sameTilePlayers.size - 1) * 0.5f) * 20f)
-        val targetX = tile.worldX + cos(tile.yawRad) * lateralOffset
-        val targetZ = tile.worldZ - sin(tile.yawRad) * lateralOffset
-        val targetY = tile.worldY + 5.5f
-
-        val ax by animateFloatAsState(
-            targetValue = targetX,
-            animationSpec = spring(stiffness = carStiffness, dampingRatio = 0.82f),
-            label = "car3d_x_${player.id}"
-        )
-        val ay by animateFloatAsState(
-            targetValue = targetY,
-            animationSpec = spring(stiffness = carStiffness, dampingRatio = 0.82f),
-            label = "car3d_y_${player.id}"
-        )
-        val az by animateFloatAsState(
-            targetValue = targetZ,
-            animationSpec = spring(stiffness = carStiffness, dampingRatio = 0.82f),
-            label = "car3d_z_${player.id}"
-        )
-
-        val dx = targetX - ax
-        val dz = targetZ - az
-        val distRemaining = hypot(dx, dz)
-        val travelYaw = if (distRemaining > 2f) {
-            atan2(dx.toDouble(), dz.toDouble()).toFloat()
-        } else {
-            tile.yawRad
+    LaunchedEffect(players) {
+        players.forEach { p ->
+            val prev = previousCash[p.id]
+            if (prev != null && prev != p.cash) {
+                val delta = p.cash - prev
+                val tile = RoadOfFortuneBoard.getTile(p.tileIndex)
+                popups += FloatingCashPopup(
+                    id = nextPopupId++,
+                    amount = delta,
+                    worldPos = Vec3(tile.worldX, tile.worldY + 34f, tile.worldZ)
+                )
+            }
+            previousCash[p.id] = p.cash
         }
-        val travelDist = hypot(ax, az)
-        val wheelSpin = if (distRemaining > 1.5f) travelDist * 0.22f else 0f
-        val bounceY = if (distRemaining > 2f) abs(sin(travelDist * 0.14f)) * 3.8f else 0f
+    }
 
-        AnimatedCar3D(
-            player = player,
-            worldPos = Vec3(ax, ay, az),
-            yawRad = travelYaw,
-            wheelSpinRad = wheelSpin,
-            bounceY = bounceY
-        )
+    // 60fps simulation loop for smooth chase camera lerp, cornering car tilt, wheel spin, water ripples & cash popups
+    LaunchedEffect(Unit) {
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { now ->
+                val dt = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNanos = now
+                animTimeSec += dt
+
+                // 1. Update each car's 3D position, tangent yaw, cornering roll, and wheel spin
+                val carLerpRate = if (fastMode) 16f else 10f
+                val alphaCar = 1f - exp(-carLerpRate * dt)
+
+                players.forEach { player ->
+                    val tile = RoadOfFortuneBoard.getTile(player.tileIndex)
+                    val sameTilePlayers = players.filter { it.tileIndex == player.tileIndex }
+                    val slotIdx = sameTilePlayers.indexOfFirst { it.id == player.id }.coerceAtLeast(0)
+                    val lateralOffset = if (sameTilePlayers.size <= 1) 0f else ((slotIdx - (sameTilePlayers.size - 1) * 0.5f) * 20f)
+                    val targetX = tile.worldX + cos(tile.yawRad) * lateralOffset
+                    val targetZ = tile.worldZ - sin(tile.yawRad) * lateralOffset
+                    val targetY = tile.worldY + 5.5f
+
+                    val st = carStates.getOrPut(player.id) {
+                        CarMotionState(targetX, targetY, targetZ, tile.yawRad)
+                    }
+
+                    val dx = targetX - st.x
+                    val dz = targetZ - st.z
+                    val distRemaining = hypot(dx, dz)
+
+                    val stepX = dx * alphaCar
+                    val stepZ = dz * alphaCar
+                    st.x += stepX
+                    st.y += (targetY - st.y) * alphaCar
+                    st.z += stepZ
+
+                    val targetYaw = if (distRemaining > 3f) {
+                        atan2(dx.toDouble(), dz.toDouble()).toFloat()
+                    } else {
+                        tile.yawRad
+                    }
+                    val yawDelta = shortestAngleRad(st.yawRad, targetYaw)
+                    st.yawRad = wrapRad(st.yawRad + yawDelta * (1f - exp(-11f * dt)))
+
+                    val speed = hypot(stepX, stepZ) / dt
+                    if (distRemaining > 1.5f) {
+                        st.wheelSpinRad += speed * dt * 0.11f
+                        st.bounceY = abs(sin(st.wheelSpinRad * 0.7f)) * 3.6f
+                        st.rollRad = (yawDelta * 0.55f).coerceIn(-0.18f, 0.18f)
+                    } else {
+                        st.bounceY *= (1f - exp(-12f * dt)).let { 1f - it }
+                        st.rollRad *= (1f - exp(-10f * dt)).let { 1f - it }
+                    }
+                }
+
+                // 2. Smooth Chase / Isometric / Overview Camera Tracking
+                val activeSt = activePlayer?.let { carStates[it.id] }
+                val camAlpha = 1f - exp(-5.8f * dt)
+                when (cameraMode) {
+                    CameraMode.AUTO_FOLLOW -> {
+                        val tx = activeSt?.x ?: activeTile.worldX
+                        val ty = activeSt?.y ?: activeTile.worldY
+                        val tz = activeSt?.z ?: activeTile.worldZ
+                        val carYawDeg = Math.toDegrees((activeSt?.yawRad ?: activeTile.yawRad).toDouble()).toFloat()
+                        val targetChaseYaw = carYawDeg + 24f
+
+                        camTargetX += (tx - camTargetX) * camAlpha
+                        camTargetY += (ty - camTargetY) * camAlpha
+                        camTargetZ += (tz - camTargetZ) * camAlpha
+                        camYaw += shortestAngleDeg(camYaw, targetChaseYaw) * (1f - exp(-3.8f * dt))
+                        camPitch += (38f - camPitch) * camAlpha
+                        camDistance += (445f - camDistance) * camAlpha
+                    }
+                    CameraMode.OVERVIEW -> {
+                        camTargetX += (0f - camTargetX) * camAlpha
+                        camTargetY += (0f - camTargetY) * camAlpha
+                        camTargetZ += (-40f - camTargetZ) * camAlpha
+                        camYaw += shortestAngleDeg(camYaw, -14f) * camAlpha
+                        camPitch += (70f - camPitch) * camAlpha
+                        camDistance += (2380f - camDistance) * camAlpha
+                    }
+                    CameraMode.FREE -> Unit
+                }
+
+                // 3. Advance & prune floating 3D cash popups
+                for (i in popups.lastIndex downTo 0) {
+                    val item = popups[i]
+                    val nextAge = item.ageSec + dt
+                    if (nextAge >= 1.75f) {
+                        popups.removeAt(i)
+                    } else {
+                        popups[i] = item.copy(ageSec = nextAge)
+                    }
+                }
+            }
+        }
     }
 
     BoxWithConstraints(
@@ -238,15 +292,13 @@ fun GameBoardCanvas(
         val visibleCenterY = topClearancePx + openHeight * 0.5f
 
         val focalLength = (minOf(viewportW, viewportH) * 1.18f).coerceAtLeast(540f)
-        val camera = remember(animCamX, animCamY, animCamZ, animYaw, animPitch, animDist, focalLength) {
-            Camera3D(
-                target = Vec3(animCamX, animCamY, animCamZ),
-                yawDeg = animYaw,
-                pitchDeg = animPitch,
-                distance = animDist,
-                focalLength = focalLength
-            )
-        }
+        val camera = Camera3D(
+            target = Vec3(camTargetX, camTargetY, camTargetZ),
+            yawDeg = camYaw,
+            pitchDeg = camPitch,
+            distance = camDistance,
+            focalLength = focalLength
+        )
 
         val halfW = viewportW * 0.5f
         val halfH = visibleCenterY
@@ -274,15 +326,23 @@ fun GameBoardCanvas(
                 }
         ) {
             val collector = Scene3DCollector(camera = camera, halfW = halfW, halfH = halfH)
-            collector.emitWorld3D(activeTileIndex = activeTile.index, fastMode = fastMode)
-            animatedCarStates.forEachIndexed { idx, car ->
+            collector.emitWorld3D(
+                activeTileIndex = activeTile.index,
+                fastMode = fastMode,
+                animTimeSec = animTimeSec
+            )
+            players.forEachIndexed { idx, player ->
+                val tile = RoadOfFortuneBoard.getTile(player.tileIndex)
+                val st = carStates[player.id]
+                val pos = if (st != null) Vec3(st.x, st.y, st.z) else Vec3(tile.worldX, tile.worldY + 5.5f, tile.worldZ)
                 collector.emitCar3D(
-                    worldPos = car.worldPos,
-                    yawRad = car.yawRad,
-                    player = car.player,
-                    wheelSpinRad = car.wheelSpinRad,
-                    bounceY = car.bounceY,
-                    isHighlighted = idx == activePlayerIndex
+                    worldPos = pos,
+                    yawRad = st?.yawRad ?: tile.yawRad,
+                    player = player,
+                    wheelSpinRad = st?.wheelSpinRad ?: 0f,
+                    bounceY = st?.bounceY ?: 0f,
+                    isHighlighted = idx == activePlayerIndex,
+                    rollRad = st?.rollRad ?: 0f
                 )
             }
             collector.flushToCanvas(
@@ -294,19 +354,22 @@ fun GameBoardCanvas(
         }
 
         // Crisp Compose floating player name badges anchored right above each 3D car
-        if (cameraMode != CameraMode.OVERVIEW || animDist < 1500f) {
-            animatedCarStates.forEachIndexed { idx, car ->
+        if (cameraMode != CameraMode.OVERVIEW || camDistance < 1500f) {
+            players.forEachIndexed { idx, player ->
+                val tile = RoadOfFortuneBoard.getTile(player.tileIndex)
+                val st = carStates[player.id]
+                val pos = if (st != null) Vec3(st.x, st.y, st.z) else Vec3(tile.worldX, tile.worldY + 5.5f, tile.worldZ)
                 val badgePos = projectCarBadgeOffset(
                     camera = camera,
-                    worldPos = car.worldPos,
-                    bounceY = car.bounceY,
+                    worldPos = pos,
+                    bounceY = st?.bounceY ?: 0f,
                     halfW = halfW,
                     halfH = halfH
                 )
                 if (badgePos != null && badgePos.y > topClearancePx * 0.65f && badgePos.y < viewportH - 36f) {
                     val isCurrent = idx == activePlayerIndex
                     Surface(
-                        color = if (isCurrent) car.player.carColorEnum.primaryColor else Color(0xEB0F172A),
+                        color = if (isCurrent) player.carColorEnum.primaryColor else Color(0xEB0F172A),
                         shape = RoundedCornerShape(10.dp),
                         shadowElevation = 5.dp,
                         modifier = Modifier.offset {
@@ -317,7 +380,7 @@ fun GameBoardCanvas(
                         }
                     ) {
                         Text(
-                            text = car.player.name.take(10),
+                            text = player.name.take(10),
                             color = Color.White,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -328,7 +391,51 @@ fun GameBoardCanvas(
             }
         }
 
-        // Bottom-Left Hexagonal 3D Camera Controls (Bird's-Eye Overview & Follow Active Car)
+        // Floating 3D Cash Popups (+$80,000 / -$15,000) above the car
+        popups.forEach { popup ->
+            val progress = (popup.ageSec / 1.75f).coerceIn(0f, 1f)
+            val liftY = progress * 58f
+            val alpha = if (progress < 0.7f) 1f else ((1f - progress) / 0.3f).coerceIn(0f, 1f)
+            val screenPos = projectFloatingPopupOffset(
+                camera = camera,
+                worldPos = popup.worldPos,
+                liftY = liftY,
+                halfW = halfW,
+                halfH = halfH
+            )
+            if (screenPos != null) {
+                val isPositive = popup.amount >= 0
+                val label = if (isPositive) {
+                    "+${GameEngine.formatMoney(popup.amount)}"
+                } else {
+                    GameEngine.formatMoney(popup.amount)
+                }
+                Surface(
+                    color = if (isPositive) Color(0xFF16A34A) else Color(0xFFDC2626),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(2.dp, Color.White),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .alpha(alpha)
+                        .offset {
+                            IntOffset(
+                                (screenPos.x - 44.dp.toPx()).roundToInt(),
+                                (screenPos.y - 18.dp.toPx()).roundToInt()
+                            )
+                        }
+                ) {
+                    Text(
+                        text = label,
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        // Bottom-Left Hexagonal 3D Camera Controls (Free Overview / Map Toggle & Follow Chase Car)
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
@@ -349,7 +456,7 @@ fun GameBoardCanvas(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Map,
-                    contentDescription = "Toggle Bird's-Eye Overview",
+                    contentDescription = "Toggle Free Overview / Map",
                     tint = Color.White,
                     modifier = Modifier.size(24.dp)
                 )
@@ -358,19 +465,13 @@ fun GameBoardCanvas(
             HexagonalActionBadge(
                 onClick = {
                     cameraMode = CameraMode.AUTO_FOLLOW
-                    camTargetX = activeTile.worldX
-                    camTargetY = activeTile.worldY
-                    camTargetZ = activeTile.worldZ
-                    camDistance = 490f
-                    camPitch = 42f
-                    camYaw = -24f
                 },
                 fillColor = if (cameraMode == CameraMode.AUTO_FOLLOW) Color(0xFF2563EB) else Color(0xFF0284C7),
                 modifier = Modifier.testTag("recenter_board_button")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.CenterFocusStrong,
-                    contentDescription = "Follow active car",
+                    contentDescription = "Chase active car",
                     tint = Color.White,
                     modifier = Modifier.size(24.dp)
                 )
@@ -379,10 +480,25 @@ fun GameBoardCanvas(
     }
 }
 
-private data class AnimatedCar3D(
-    val player: PlayerState,
-    val worldPos: Vec3,
-    val yawRad: Float,
-    val wheelSpinRad: Float,
-    val bounceY: Float
-)
+private fun shortestAngleDeg(fromDeg: Float, toDeg: Float): Float {
+    var diff = (toDeg - fromDeg) % 360f
+    if (diff > 180f) diff -= 360f
+    if (diff < -180f) diff += 360f
+    return diff
+}
+
+private fun shortestAngleRad(fromRad: Float, toRad: Float): Float {
+    val twoPi = (2.0 * PI).toFloat()
+    var diff = (toRad - fromRad) % twoPi
+    if (diff > PI.toFloat()) diff -= twoPi
+    if (diff < -PI.toFloat()) diff += twoPi
+    return diff
+}
+
+private fun wrapRad(angle: Float): Float {
+    val twoPi = (2.0 * PI).toFloat()
+    var a = angle % twoPi
+    if (a > PI.toFloat()) a -= twoPi
+    if (a < -PI.toFloat()) a += twoPi
+    return a
+}

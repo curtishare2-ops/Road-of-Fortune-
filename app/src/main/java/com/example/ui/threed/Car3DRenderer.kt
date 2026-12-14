@@ -16,34 +16,42 @@ fun Scene3DCollector.emitCar3D(
     player: PlayerState,
     wheelSpinRad: Float,
     bounceY: Float,
-    isHighlighted: Boolean
+    isHighlighted: Boolean,
+    rollRad: Float = 0f
 ) {
     val cosY = cos(yawRad)
     val sinY = sin(yawRad)
+    val cosR = if (rollRad != 0f) cos(rollRad) else 1f
+    val sinR = if (rollRad != 0f) sin(rollRad) else 0f
 
-    fun pt(lx: Float, ly: Float, lz: Float): Vec3 = Vec3(
-        worldPos.x + lx * cosY + lz * sinY,
-        worldPos.y + ly + bounceY,
-        worldPos.z - lx * sinY + lz * cosY
-    )
+    fun pt(lx: Float, ly: Float, lz: Float): Vec3 {
+        val rx = lx * cosR - ly * sinR
+        val ry = lx * sinR + ly * cosR
+        return Vec3(
+            worldPos.x + rx * cosY + lz * sinY,
+            worldPos.y + ry + bounceY,
+            worldPos.z - rx * sinY + lz * cosY
+        )
+    }
 
     val carColor = player.carColorEnum
     val skin = player.skinToneEnum
     val hair = player.hairStyleEnum
     val gender = player.driverGenderEnum
 
-    // Ground drop shadow (stays anchored to road surface)
+    // Soft layered ground shadow
     emitShadow3D(worldPos.x + 5f, worldPos.y + 1.0f, worldPos.z + 5f, 22f, 26f, alpha = 0.28f)
 
     // Golden spotlight ring underneath active player's car
     if (isHighlighted) {
         emitOctagonPrism3D(
             center = Vec3(worldPos.x, worldPos.y + 1.5f, worldPos.z),
-            radius = 30f,
+            radius = 31f,
             height = 2.0f,
             topColor = Color(0xFFFACC15),
             sideColor = Color(0xFFEAB308),
-            rimColor = Color.White
+            rimColor = Color.White,
+            rimStrokeWidth = 2.2f
         )
     }
 
@@ -54,8 +62,8 @@ fun Scene3DCollector.emitCar3D(
         -15.2f to -13.5f,
         15.2f to -13.5f
     )
-    val spokeShiftZ = sin(wheelSpinRad) * 2.2f
-    val spokeShiftY = abs(cos(wheelSpinRad)) * 1.4f
+    val spokeShiftZ = sin(wheelSpinRad) * 2.4f
+    val spokeShiftY = abs(cos(wheelSpinRad)) * 1.6f
     wheelOffsets.forEach { (wx, wz) ->
         emitBox3D(
             center = pt(wx, 6.2f, wz),
@@ -68,7 +76,6 @@ fun Scene3DCollector.emitCar3D(
             strokeColor = Color(0xFF334155),
             strokeWidth = 0.8f
         )
-        // Chrome hubcap & animated spoke marker
         val sideSign = if (wx > 0f) 2.3f else -2.3f
         emitBox3D(
             center = pt(wx + sideSign, 6.2f + spokeShiftY, wz + spokeShiftZ),
@@ -81,8 +88,7 @@ fun Scene3DCollector.emitCar3D(
         )
     }
 
-    // 2. Glossy 3D Convertible Chassis
-    // Lower skirt
+    // 2. Glossy Clearcoat 3D Convertible Chassis (with subtle cornering rollRad)
     emitBox3D(
         center = pt(0f, 7.6f, 0f),
         sizeX = 27.5f,
@@ -91,11 +97,12 @@ fun Scene3DCollector.emitCar3D(
         yawRad = yawRad,
         baseColor = carColor.darkShade,
         topColor = carColor.primaryColor,
-        strokeColor = Color.White.copy(alpha = 0.35f),
-        strokeWidth = 0.9f
+        strokeColor = Color.White.copy(alpha = 0.40f),
+        strokeWidth = 0.9f,
+        rollRad = rollRad
     )
 
-    // Front Hood (+Z)
+    // Front Hood (+Z) + Clearcoat Specular Reflection Strip
     emitBox3D(
         center = pt(0f, 12.2f, 14.5f),
         sizeX = 26.8f,
@@ -104,10 +111,10 @@ fun Scene3DCollector.emitCar3D(
         yawRad = yawRad,
         baseColor = carColor.primaryColor,
         topColor = carColor.accentColor,
-        strokeColor = Color.White.copy(alpha = 0.55f),
-        strokeWidth = 1.0f
+        strokeColor = Color.White.copy(alpha = 0.65f),
+        strokeWidth = 1.1f,
+        rollRad = rollRad
     )
-    // Twin Sporty Hood Stripes
     emitBox3D(
         center = pt(-3.4f, 16.2f, 14.8f),
         sizeX = 2.4f,
@@ -115,7 +122,8 @@ fun Scene3DCollector.emitCar3D(
         sizeZ = 11.8f,
         yawRad = yawRad,
         baseColor = Color.White,
-        topColor = Color.White
+        topColor = Color.White,
+        rollRad = rollRad
     )
     emitBox3D(
         center = pt(3.4f, 16.2f, 14.8f),
@@ -124,12 +132,25 @@ fun Scene3DCollector.emitCar3D(
         sizeZ = 11.8f,
         yawRad = yawRad,
         baseColor = Color.White,
-        topColor = Color.White
+        topColor = Color.White,
+        rollRad = rollRad
+    )
+    // Glossy Clearcoat Edge Trim along Hood & Trunk
+    emitBox3D(
+        center = pt(-11.2f, 16.2f, 14.5f),
+        sizeX = 1.6f,
+        sizeY = 0.6f,
+        sizeZ = 12.0f,
+        yawRad = yawRad,
+        baseColor = Color.White.copy(alpha = 0.78f),
+        topColor = Color.White,
+        rollRad = rollRad
     )
 
-    // Glowing Headlights (+Z front bumper)
-    emitBox3D(pt(-8.5f, 11.4f, 21.8f), 4.6f, 3.0f, 1.4f, yawRad, Color(0xFFFEF08A), Color(0xFFFEF9C3))
-    emitBox3D(pt(8.5f, 11.4f, 21.8f), 4.6f, 3.0f, 1.4f, yawRad, Color(0xFFFEF08A), Color(0xFFFEF9C3))
+    // Chrome Grille + Glowing Headlights (+Z front bumper)
+    emitBox3D(pt(0f, 9.8f, 21.8f), 11.0f, 3.0f, 1.2f, yawRad, Color(0xFFE2E8F0), Color.White, rollRad = rollRad)
+    emitBox3D(pt(-8.5f, 11.4f, 21.8f), 4.6f, 3.0f, 1.4f, yawRad, Color(0xFFFEF08A), Color(0xFFFEF9C3), rollRad = rollRad)
+    emitBox3D(pt(8.5f, 11.4f, 21.8f), 4.6f, 3.0f, 1.4f, yawRad, Color(0xFFFEF08A), Color(0xFFFEF9C3), rollRad = rollRad)
 
     // Left & Right Side Doors
     emitBox3D(
@@ -140,8 +161,9 @@ fun Scene3DCollector.emitCar3D(
         yawRad = yawRad,
         baseColor = carColor.primaryColor,
         topColor = carColor.accentColor,
-        strokeColor = Color.White.copy(alpha = 0.5f),
-        strokeWidth = 0.9f
+        strokeColor = Color.White.copy(alpha = 0.60f),
+        strokeWidth = 0.9f,
+        rollRad = rollRad
     )
     emitBox3D(
         center = pt(11.8f, 12.2f, -1.8f),
@@ -151,11 +173,12 @@ fun Scene3DCollector.emitCar3D(
         yawRad = yawRad,
         baseColor = carColor.primaryColor,
         topColor = carColor.accentColor,
-        strokeColor = Color.White.copy(alpha = 0.5f),
-        strokeWidth = 0.9f
+        strokeColor = Color.White.copy(alpha = 0.60f),
+        strokeWidth = 0.9f,
+        rollRad = rollRad
     )
 
-    // Rear Trunk Deck (-Z)
+    // Rear Trunk Deck (-Z) + Clearcoat Specular Highlight
     emitBox3D(
         center = pt(0f, 12.5f, -16.4f),
         sizeX = 26.8f,
@@ -164,12 +187,23 @@ fun Scene3DCollector.emitCar3D(
         yawRad = yawRad,
         baseColor = carColor.primaryColor,
         topColor = carColor.accentColor,
-        strokeColor = Color.White.copy(alpha = 0.55f),
-        strokeWidth = 1.0f
+        strokeColor = Color.White.copy(alpha = 0.65f),
+        strokeWidth = 1.1f,
+        rollRad = rollRad
+    )
+    emitBox3D(
+        center = pt(0f, 16.7f, -16.4f),
+        sizeX = 16.0f,
+        sizeY = 0.5f,
+        sizeZ = 3.0f,
+        yawRad = yawRad,
+        baseColor = Color.White.copy(alpha = 0.72f),
+        topColor = Color.White,
+        rollRad = rollRad
     )
     // Ruby Taillights
-    emitBox3D(pt(-8.4f, 12.6f, -21.7f), 5.0f, 2.8f, 1.2f, yawRad, Color(0xFFFDA4AF), Color(0xFFFECDD3))
-    emitBox3D(pt(8.4f, 12.6f, -21.7f), 5.0f, 2.8f, 1.2f, yawRad, Color(0xFFFDA4AF), Color(0xFFFECDD3))
+    emitBox3D(pt(-8.4f, 12.6f, -21.7f), 5.0f, 2.8f, 1.2f, yawRad, Color(0xFFFDA4AF), Color(0xFFFECDD3), rollRad = rollRad)
+    emitBox3D(pt(8.4f, 12.6f, -21.7f), 5.0f, 2.8f, 1.2f, yawRad, Color(0xFFFDA4AF), Color(0xFFFECDD3), rollRad = rollRad)
 
     // 3. Open Cabin Interior + Empty Backseat Peg Sockets
     emitBox3D(
@@ -179,15 +213,13 @@ fun Scene3DCollector.emitCar3D(
         sizeZ = 18.8f,
         yawRad = yawRad,
         baseColor = Color(0xFF334155),
-        topColor = Color(0xFF475569)
+        topColor = Color(0xFF475569),
+        rollRad = rollRad
     )
-    // Cream Front Bucket Seats
-    emitBox3D(pt(-5.0f, 11.4f, 1.5f), 7.4f, 2.8f, 6.6f, yawRad, Color(0xFFFEF3C7), Color(0xFFFFFBEB))
-    emitBox3D(pt(5.0f, 11.4f, 1.5f), 7.4f, 2.8f, 6.6f, yawRad, Color(0xFFFEF3C7), Color(0xFFFFFBEB))
-    // Cream Rear Bench Seat
-    emitBox3D(pt(0f, 11.6f, -7.8f), 18.8f, 3.2f, 6.8f, yawRad, Color(0xFFFDE68A), Color(0xFFFEF3C7))
+    emitBox3D(pt(-5.0f, 11.4f, 1.5f), 7.4f, 2.8f, 6.6f, yawRad, Color(0xFFFEF3C7), Color(0xFFFFFBEB), rollRad = rollRad)
+    emitBox3D(pt(5.0f, 11.4f, 1.5f), 7.4f, 2.8f, 6.6f, yawRad, Color(0xFFFEF3C7), Color(0xFFFFFBEB), rollRad = rollRad)
+    emitBox3D(pt(0f, 11.6f, -7.8f), 18.8f, 3.2f, 6.8f, yawRad, Color(0xFFFDE68A), Color(0xFFFEF3C7), rollRad = rollRad)
 
-    // Empty Backseat Peg Sockets (visible when rear slots aren't full)
     listOf(-5.6f, 0f, 5.6f).forEach { sx ->
         emitBox3D(
             center = pt(sx, 13.5f, -7.8f),
@@ -196,12 +228,12 @@ fun Scene3DCollector.emitCar3D(
             sizeZ = 2.4f,
             yawRad = yawRad,
             baseColor = Color(0xFF94A3B8),
-            topColor = Color(0xFF64748B)
+            topColor = Color(0xFF64748B),
+            rollRad = rollRad
         )
     }
 
-    // Steering Wheel
-    emitBox3D(pt(-5.0f, 16.5f, 6.4f), 5.0f, 3.0f, 1.6f, yawRad, Color(0xFF1E293B), Color(0xFF334155))
+    emitBox3D(pt(-5.0f, 16.5f, 6.4f), 5.0f, 3.0f, 1.6f, yawRad, Color(0xFF1E293B), Color(0xFF334155), rollRad = rollRad)
 
     // 4. 3D Driver Figure (Front-Left Seat)
     emitPersonPeg3D(
@@ -262,7 +294,7 @@ fun Scene3DCollector.emitCar3D(
         }
     }
 
-    // 7. Angled Translucent Sky-Blue 3D Windshield (emitted last so cabin figures show cleanly)
+    // 7. Angled Translucent Sky-Blue 3D Windshield
     val wbl = pt(-10.8f, 15.8f, 7.6f)
     val wbr = pt(10.8f, 15.8f, 7.6f)
     val wtr = pt(9.4f, 22.8f, 4.2f)
@@ -286,7 +318,6 @@ private fun Scene3DCollector.emitPersonPeg3D(
     isSpiky: Boolean,
     scale: Float
 ) {
-    // Shirt torso block
     emitBox3D(
         center = Vec3(basePos.x, basePos.y + 3.6f * scale, basePos.z),
         sizeX = 6.2f * scale,
@@ -298,7 +329,6 @@ private fun Scene3DCollector.emitPersonPeg3D(
         strokeColor = Color.White.copy(alpha = 0.45f),
         strokeWidth = 0.8f
     )
-    // Head
     emitBox3D(
         center = Vec3(basePos.x, basePos.y + 9.6f * scale, basePos.z),
         sizeX = 5.4f * scale,
@@ -310,7 +340,6 @@ private fun Scene3DCollector.emitPersonPeg3D(
         strokeColor = Color(0x300F172A),
         strokeWidth = 0.6f
     )
-    // Hair cap
     emitBox3D(
         center = Vec3(basePos.x, basePos.y + 12.7f * scale, basePos.z),
         sizeX = 5.8f * scale,
@@ -359,13 +388,10 @@ private fun Scene3DCollector.emitPetPeg3D(
         basePos.z - lx * sinY + lz * cosY
     )
 
-    // Golden Pup body & head
     emitBox3D(offsetPt(0f, 2.5f, 0f), 4.6f, 5.0f, 4.4f, yawRad, Color(0xFFF59E0B), Color(0xFFFBBF24))
     emitBox3D(offsetPt(0f, 6.4f, 0.4f), 4.8f, 4.4f, 4.6f, yawRad, Color(0xFFFBBF24), Color(0xFFFDE68A))
-    // Floppy dark-amber ears
     emitBox3D(offsetPt(-2.6f, 6.0f, 0.2f), 1.4f, 3.6f, 2.2f, yawRad, Color(0xFFB45309))
     emitBox3D(offsetPt(2.6f, 6.0f, 0.2f), 1.4f, 3.6f, 2.2f, yawRad, Color(0xFFB45309))
-    // Cute dark snout
     emitBox3D(offsetPt(0f, 5.8f, 2.8f), 1.8f, 1.4f, 1.2f, yawRad, Color(0xFF1E293B))
 }
 
@@ -382,5 +408,21 @@ fun projectCarBadgeOffset(
     val sx = out[0]
     val sy = out[1]
     if (sx < -80f || sx > halfW * 2f + 80f || sy < -80f || sy > halfH * 2f + 80f) return null
+    return Offset(sx, sy)
+}
+
+fun projectFloatingPopupOffset(
+    camera: Camera3D,
+    worldPos: Vec3,
+    liftY: Float,
+    halfW: Float,
+    halfH: Float
+): Offset? {
+    val out = FloatArray(4)
+    val anchor = Vec3(worldPos.x, worldPos.y + liftY, worldPos.z)
+    if (!camera.projectInto(anchor, halfW, halfH, out)) return null
+    val sx = out[0]
+    val sy = out[1]
+    if (sx < -100f || sx > halfW * 2f + 100f || sy < -100f || sy > halfH * 2f + 100f) return null
     return Offset(sx, sy)
 }

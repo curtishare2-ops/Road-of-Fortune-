@@ -44,16 +44,28 @@ android {
     release {
       isCrunchPngs = false
       isMinifyEnabled = false
+      isShrinkResources = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
+      isCrunchPngs = false
+      isMinifyEnabled = false
+      isShrinkResources = false
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
     }
+  }
+  androidResources {
+    // Preserve full audio, texture, font, and asset quality with zero AAPT compression limits
+    noCompress += listOf(
+      "wav", "mp3", "ogg", "aac", "flac", "pcm",
+      "png", "jpg", "jpeg", "webp", "ttf", "otf",
+      "json", "glb", "gltf", "bin"
+    )
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11

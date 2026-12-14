@@ -5,6 +5,7 @@ import android.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -27,7 +28,7 @@ data class Vec3(val x: Float, val y: Float, val z: Float) {
     }
 }
 
-val SUN_LIGHT_DIR = Vec3(0.44f, 0.84f, 0.32f).normalized()
+val SUN_LIGHT_DIR = Vec3(0.46f, 0.82f, 0.34f).normalized()
 val WORLD_UP = Vec3(0f, 1f, 0f)
 
 class Camera3D(
@@ -79,7 +80,7 @@ class Camera3D(
     fun isVisible(worldX: Float, worldZ: Float, margin: Float = 260f): Boolean {
         val dx = worldX - target.x
         val dz = worldZ - target.z
-        val maxR = distance * 1.15f + margin
+        val maxR = distance * 1.28f + margin
         return dx * dx + dz * dz <= maxR * maxR
     }
 }
@@ -106,20 +107,51 @@ class Scene3DCollector(
     val halfW: Float,
     val halfH: Float
 ) {
-    val polys = ArrayList<Poly3D>(2200)
+    val polys = ArrayList<Poly3D>(3400)
 
     private val p0 = FloatArray(4)
     private val p1 = FloatArray(4)
     private val p2 = FloatArray(4)
     private val p3 = FloatArray(4)
 
-    fun shade(base: Color, normal: Vec3, ambient: Float = 0.56f): Int {
+    // Atmospheric distance fog (FogExp2) parameters
+    private val fogR = 186f
+    private val fogG = 230f
+    private val fogB = 253f
+    private val effectiveFogDensity = if (camera.distance > 1250f) 0.00010f else 0.00028f
+
+    /**
+     * Warm sunset/daylight directional lighting + hemisphere sky-ground fill.
+     */
+    fun shade(base: Color, normal: Vec3, ambient: Float = 0.54f): Int {
         val ndotl = max(0f, normal.dot(SUN_LIGHT_DIR))
-        val factor = (ambient + (1f - ambient) * ndotl).coerceIn(0.42f, 1.06f)
-        val r = (base.red * factor).coerceIn(0f, 1f)
-        val g = (base.green * factor).coerceIn(0f, 1f)
-        val b = (base.blue * factor * (if (ndotl < 0.2f) 1.04f else 1f)).coerceIn(0f, 1f)
+        val hemi = ((normal.y + 1f) * 0.5f).coerceIn(0f, 1f)
+        val hemiBoost = 0.90f + 0.14f * hemi
+        val sunWarmthR = 1.0f + ndotl * 0.07f
+        val sunWarmthG = 1.0f + ndotl * 0.03f
+        val skyFillB = 1.0f + (1f - ndotl) * 0.08f * hemi
+        val factor = (ambient + (1f - ambient) * ndotl) * hemiBoost
+        val r = (base.red * factor * sunWarmthR).coerceIn(0f, 1f)
+        val g = (base.green * factor * sunWarmthG).coerceIn(0f, 1f)
+        val b = (base.blue * factor * skyFillB).coerceIn(0f, 1f)
         return Color(r, g, b, base.alpha).toArgb()
+    }
+
+    private fun applyFog(argb: Int, depth: Float): Int {
+        if (argb == 0) return 0
+        val a = (argb ushr 24) and 0xFF
+        if (a < 200) return argb // Preserve translucent shadows/glass alpha without washing them out
+        val startFade = if (camera.distance > 1250f) 1100f else 320f
+        val distPastStart = (depth - startFade).coerceAtLeast(0f)
+        if (distPastStart <= 0f) return argb
+        val fogFactor = (1f - exp(-distPastStart * effectiveFogDensity)).coerceIn(0f, 0.56f)
+        val r = (argb ushr 16) and 0xFF
+        val g = (argb ushr 8) and 0xFF
+        val b = argb and 0xFF
+        val nr = (r + (fogR - r) * fogFactor).toInt().coerceIn(0, 255)
+        val ng = (g + (fogG - g) * fogFactor).toInt().coerceIn(0, 255)
+        val nb = (b + (fogB - b) * fogFactor).toInt().coerceIn(0, 255)
+        return (a shl 24) or (nr shl 16) or (ng shl 8) or nb
     }
 
     fun emitTri(
@@ -147,13 +179,14 @@ class Scene3DCollector(
         val maxY = max(p0[1], max(p1[1], p2[1]))
         if (maxX < -60f || minX > halfW * 2f + 60f || maxY < -60f || minY > halfH * 2f + 60f) return
 
-        val avgDepth = (p0[2] + p1[2] + p2[2]) / 3f + depthBias
+        val rawDepth = (p0[2] + p1[2] + p2[2]) / 3f
+        val avgDepth = rawDepth + depthBias
         polys += Poly3D(
             p0[0], p0[1], p1[0], p1[1], p2[0], p2[1], 0f, 0f,
             isQuad = false,
             depth = avgDepth,
-            fillArgb = fillArgb,
-            strokeArgb = strokeArgb,
+            fillArgb = applyFog(fillArgb, rawDepth),
+            strokeArgb = applyFog(strokeArgb, rawDepth),
             strokeWidth = strokeWidth
         )
     }
@@ -182,7 +215,8 @@ class Scene3DCollector(
         val maxY = max(max(p0[1], p1[1]), max(p2[1], p3[1]))
         if (maxX < -80f || minX > halfW * 2f + 80f || maxY < -80f || minY > halfH * 2f + 80f) return
 
-        val avgDepth = (p0[2] + p1[2] + p2[2] + p3[2]) * 0.25f + depthBias
+        val rawDepth = (p0[2] + p1[2] + p2[2] + p3[2]) * 0.25f
+        val avgDepth = rawDepth + depthBias
         val avgPersp = (p0[3] + p1[3] + p2[3] + p3[3]) * 0.25f
         val lx = (p0[0] + p1[0] + p2[0] + p3[0]) * 0.25f
         val ly = (p0[1] + p1[1] + p2[1] + p3[1]) * 0.25f
@@ -191,8 +225,8 @@ class Scene3DCollector(
             p0[0], p0[1], p1[0], p1[1], p2[0], p2[1], p3[0], p3[1],
             isQuad = true,
             depth = avgDepth,
-            fillArgb = fillArgb,
-            strokeArgb = strokeArgb,
+            fillArgb = applyFog(fillArgb, rawDepth),
+            strokeArgb = applyFog(strokeArgb, rawDepth),
             strokeWidth = strokeWidth,
             label = label,
             labelArgb = labelArgb,
@@ -215,19 +249,26 @@ class Scene3DCollector(
         depthBias: Float = 0f,
         topLabel: String? = null,
         topLabelArgb: Int = android.graphics.Color.WHITE,
-        topLabelSize: Float = 11f
+        topLabelSize: Float = 11f,
+        rollRad: Float = 0f
     ) {
         val hx = sizeX * 0.5f
         val hy = sizeY * 0.5f
         val hz = sizeZ * 0.5f
         val cosY = cos(yawRad)
         val sinY = sin(yawRad)
+        val cosR = if (rollRad != 0f) cos(rollRad) else 1f
+        val sinR = if (rollRad != 0f) sin(rollRad) else 0f
 
-        fun pt(lx: Float, ly: Float, lz: Float): Vec3 = Vec3(
-            center.x + lx * cosY + lz * sinY,
-            center.y + ly,
-            center.z - lx * sinY + lz * cosY
-        )
+        fun pt(lx: Float, ly: Float, lz: Float): Vec3 {
+            val rx = lx * cosR - ly * sinR
+            val ry = lx * sinR + ly * cosR
+            return Vec3(
+                center.x + rx * cosY + lz * sinY,
+                center.y + ry,
+                center.z - rx * sinY + lz * cosY
+            )
+        }
 
         val tfl = pt(-hx, hy, hz)
         val tfr = pt(hx, hy, hz)
@@ -241,8 +282,7 @@ class Scene3DCollector(
 
         val sArgb = strokeColor?.toArgb() ?: 0
 
-        // Top face (always visible when camera above top)
-        if (camera.eye.y >= center.y + hy * 0.3f) {
+        if (camera.eye.y >= center.y + hy * 0.25f) {
             emitQuad(
                 tfl, tfr, tbr, tbl,
                 fillArgb = shade(topColor, WORLD_UP, ambient = 0.65f),
@@ -255,7 +295,6 @@ class Scene3DCollector(
             )
         }
 
-        // Front (+Z local), Back (-Z local), Right (+X local), Left (-X local) with backface culling
         val frontNormal = Vec3(sinY, 0f, cosY)
         val rightNormal = Vec3(cosY, 0f, -sinY)
 
@@ -308,7 +347,11 @@ class Scene3DCollector(
             Triple(bl, fl, apex) to Vec3(-cosY, 0.7f, sinY).normalized()
         )
         faces.forEach { (pts, n) ->
-            val mid = Vec3((pts.first.x + pts.second.x + apex.x) / 3f, (pts.first.y + pts.second.y + apex.y) / 3f, (pts.first.z + pts.second.z + apex.z) / 3f)
+            val mid = Vec3(
+                (pts.first.x + pts.second.x + apex.x) / 3f,
+                (pts.first.y + pts.second.y + apex.y) / 3f,
+                (pts.first.z + pts.second.z + apex.z) / 3f
+            )
             if (n.dot(camera.eye - mid) > -0.1f) {
                 emitTri(pts.first, pts.second, pts.third, shade(roofColor, n), sArgb, 1.0f)
             }
@@ -322,8 +365,8 @@ class Scene3DCollector(
         topColor: Color,
         sideColor: Color,
         rimColor: Color = Color.White,
-        topLabel: String? = null,
-        subLabel: String? = null
+        rimStrokeWidth: Float = 1.6f,
+        topLabel: String? = null
     ) {
         val topY = center.y + height * 0.5f
         val botY = center.y - height * 0.5f
@@ -336,7 +379,6 @@ class Scene3DCollector(
             Vec3(center.x + (radius * cos(a)).toFloat(), botY, center.z + (radius * sin(a)).toFloat())
         }
 
-        // Sides
         val sideStroke = Color(0x400F172A).toArgb()
         for (i in 0 until 8) {
             val next = (i + 1) % 8
@@ -351,15 +393,13 @@ class Scene3DCollector(
             }
         }
 
-        // Top polygon decomposed into triangles + label at center
         val rimArgb = rimColor.toArgb()
         val topArgb = shade(topColor, WORLD_UP, 0.68f)
         for (i in 0 until 8) {
             val next = (i + 1) % 8
-            emitTri(Vec3(center.x, topY, center.z), topPts[i], topPts[next], topArgb, rimArgb, 1.6f)
+            emitTri(Vec3(center.x, topY, center.z), topPts[i], topPts[next], topArgb, rimArgb, rimStrokeWidth)
         }
         if (topLabel != null) {
-            val labelText = if (subLabel != null) "$topLabel" else topLabel
             emitQuad(
                 Vec3(center.x - 10f, topY + 0.5f, center.z + 10f),
                 Vec3(center.x + 10f, topY + 0.5f, center.z + 10f),
@@ -367,20 +407,37 @@ class Scene3DCollector(
                 Vec3(center.x - 10f, topY + 0.5f, center.z - 10f),
                 fillArgb = 0,
                 depthBias = -2f,
-                label = labelText,
+                label = topLabel,
                 labelArgb = android.graphics.Color.WHITE,
                 labelWorldScale = 12f
             )
         }
     }
 
+    /**
+     * Soft PCF-inspired layered penumbra + core shadow on the terrain/road surface.
+     */
     fun emitShadow3D(x: Float, y: Float, z: Float, rx: Float, rz: Float, alpha: Float = 0.24f) {
-        val c = Color(0f, 0f, 0f, alpha).toArgb()
-        val a = Vec3(x - rx * 0.7f, y, z + rz * 0.7f)
-        val b = Vec3(x + rx * 0.9f, y, z + rz * 0.7f)
-        val cc = Vec3(x + rx * 0.9f, y, z - rz * 0.7f)
-        val d = Vec3(x - rx * 0.7f, y, z - rz * 0.7f)
-        emitQuad(a, b, cc, d, fillArgb = c, depthBias = 3f)
+        val outer = Color(0f, 0f, 0f, (alpha * 0.45f).coerceIn(0.04f, 0.16f)).toArgb()
+        val inner = Color(0f, 0f, 0f, (alpha * 0.85f).coerceIn(0.08f, 0.28f)).toArgb()
+        val orx = rx * 1.18f
+        val orz = rz * 1.18f
+        emitQuad(
+            Vec3(x - orx * 0.7f, y, z + orz * 0.7f),
+            Vec3(x + orx * 0.9f, y, z + orz * 0.7f),
+            Vec3(x + orx * 0.9f, y, z - orz * 0.7f),
+            Vec3(x - orx * 0.7f, y, z - orz * 0.7f),
+            fillArgb = outer,
+            depthBias = 3.6f
+        )
+        emitQuad(
+            Vec3(x - rx * 0.55f, y + 0.2f, z + rz * 0.55f),
+            Vec3(x + rx * 0.75f, y + 0.2f, z + rz * 0.55f),
+            Vec3(x + rx * 0.75f, y + 0.2f, z - rz * 0.55f),
+            Vec3(x - rx * 0.55f, y + 0.2f, z - rz * 0.55f),
+            fillArgb = inner,
+            depthBias = 3.0f
+        )
     }
 
     fun flushToCanvas(

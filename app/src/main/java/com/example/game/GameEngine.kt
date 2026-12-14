@@ -2,6 +2,7 @@ package com.example.game
 
 import com.example.model.BotPersonality
 import com.example.model.CareerOption
+import com.example.model.CutsceneCategory
 import com.example.model.HouseOption
 import com.example.model.LifeEventCard
 import com.example.model.PathChoice
@@ -22,6 +23,22 @@ data class StepResult(
 )
 
 object GameEngine {
+
+    fun classifyLifeEventCutscene(card: LifeEventCard): CutsceneCategory {
+        val text = "${card.title} ${card.description}".lowercase()
+        return when {
+            "car" in text || "tune-up" in text || "speeding" in text || "repair" in text || "tire" in text ->
+                CutsceneCategory.CAR_REPAIR
+            "tax" in text || "loan" in text || "bill" in text || "medical" in text ->
+                CutsceneCategory.TAX_OR_LOAN
+            card.isGood && card.cashDelta >= 35_000 ->
+                CutsceneCategory.PAYDAY_GOLD
+            card.isGood ->
+                CutsceneCategory.LIFE_WINDFALL
+            else ->
+                CutsceneCategory.LIFE_BILL
+        }
+    }
 
     fun formatMoney(amount: Int): String {
         val absVal = kotlin.math.abs(amount)

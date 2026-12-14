@@ -2,19 +2,23 @@ package com.example.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.BackgroundMusic
 import com.example.audio.SoundEffects
 import com.example.game.GameEngine
 import com.example.game.RoadOfFortuneBoard
 import com.example.model.BotPersonality
 import com.example.model.CarColor
 import com.example.model.CareerOption
+import com.example.model.CutsceneCategory
 import com.example.model.DriverGender
+import com.example.model.EventCutsceneData
 import com.example.model.HairStyle
 import com.example.model.HouseOption
 import com.example.model.PathChoice
 import com.example.model.PendingDecision
 import com.example.model.PlayerState
 import com.example.model.SkinTone
+import com.example.model.TileType
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,12 +36,15 @@ data class SoloGameUiState(
     val lastActionBanner: String = "Welcome to Road of Fortune! Choose your path to begin.",
     val logs: List<String> = emptyList(),
     val pendingDecision: PendingDecision? = null,
+    val activeCutscene: EventCutsceneData? = null,
     val isSpinning: Boolean = false,
     val isMoving: Boolean = false,
     val isBotThinking: Boolean = false,
     val fastBotSpeed: Boolean = false,
     val fastSpinTurbo: Boolean = false,
     val isMuted: Boolean = false,
+    val isMusicMuted: Boolean = false,
+    val musicVolume: Float = 0.55f,
     val confettiBurstId: Int = 0,
     val isGameFinished: Boolean = false
 ) {
@@ -47,10 +54,18 @@ data class SoloGameUiState(
 
 class SoloGameViewModel : ViewModel() {
 
-    private val _uiState = MutableStateFlow(SoloGameUiState())
+    private val _uiState = MutableStateFlow(
+        SoloGameUiState(
+            isMuted = SoundEffects.isMuted,
+            isMusicMuted = BackgroundMusic.isMuted,
+            musicVolume = BackgroundMusic.volume
+        )
+    )
     val uiState: StateFlow<SoloGameUiState> = _uiState.asStateFlow()
 
     private var botTurnJob: Job? = null
+    private var nextCutsceneId = 1L
+    private var pendingAdvanceAfterCutscene = false
 
     fun startNewSoloMatch(
         humanName: String,
@@ -62,6 +77,7 @@ class SoloGameViewModel : ViewModel() {
         fastBotSpeed: Boolean
     ) {
         botTurnJob?.cancel()
+        pendingAdvanceAfterCutscene = false
         val safeName = humanName.trim().ifBlank { "You" }.take(20)
         val players = mutableListOf<PlayerState>()
         players += PlayerState(
@@ -112,7 +128,9 @@ class SoloGameViewModel : ViewModel() {
             logs = listOf("Match started with ${players.size} players!"),
             pendingDecision = PendingDecision.ChooseStartPath,
             fastBotSpeed = fastBotSpeed,
-            isMuted = SoundEffects.isMuted
+            isMuted = SoundEffects.isMuted,
+            isMusicMuted = BackgroundMusic.isMuted,
+            musicVolume = BackgroundMusic.volume
         )
     }
 
@@ -129,6 +147,38 @@ class SoloGameViewModel : ViewModel() {
         _uiState.update { it.copy(isMuted = SoundEffects.isMuted) }
     }
 
+    fun toggleMusicMute() {
+        BackgroundMusic.ensureStartedOnFirstInteraction()
+        BackgroundMusic.setMuted(!BackgroundMusic.isMuted)
+        _uiState.update { it.copy(isMusicMuted = BackgroundMusic.isMuted) }
+    }
+
+    fun setMusicVolume(volume: Float) {
+        BackgroundMusic.ensureStartedOnFirstInteraction()
+        BackgroundMusic.setVolume(volume)
+        if (BackgroundMusic.isMuted && volume > 0.02f) {
+            BackgroundMusic.setMuted(false)
+        }
+        _uiState.update {
+            it.copy(
+                musicVolume = BackgroundMusic.volume,
+                isMusicMuted = BackgroundMusic.isMuted
+            )
+        }
+    }
+
+    fun dismissCutscene() {
+        val state = _uiState.value
+        if (state.activeCutscene == null) return
+        _uiState.update { it.copy(activeCutscene = null) }
+        if (state.pendingDecision is PendingDecision.LifeEventReveal) {
+            resolveLifeEvent()
+        } else if (pendingAdvanceAfterCutscene) {
+            pendingAdvanceAfterCutscene = false
+            advanceToNextTurn()
+        }
+    }
+
     fun chooseStartPath(choice: PathChoice) {
         val state = _uiState.value
         val active = state.activePlayer ?: return
@@ -139,6 +189,7 @@ class SoloGameViewModel : ViewModel() {
     }
 
     fun onSpinStarted() {
+        BackgroundMusic.ensureStartedOnFirstInteraction()
         _uiState.update { it.copy(isSpinning = true) }
     }
 
@@ -151,6 +202,8 @@ class SoloGameViewModel : ViewModel() {
             _uiState.update { it.copy(isSpinning = false, isMoving = true, lastSpin = spin) }
             val finishedSoFar = _uiState.value.players.count { it.finished }
             val result = GameEngine.advancePlayer(active, spin, finishedSoFar)
+
+            SoundEffects.playEngineHum(if (_uiState.value.fastSpinTurbo) 260 else 460)
 
             // Step-by-step animated hop along visited tiles
             val hopDelay = if (_uiState.value.fastSpinTurbo) 30L else 95L
@@ -168,27 +221,76 @@ class SoloGameViewModel : ViewModel() {
             replacePlayer(result.updatedPlayer)
             val newLogs = (_uiState.value.logs + result.logMessage).takeLast(40)
 
-            if (result.pendingDecision != null) {
+            val decision = result.pendingDecision
+            if (decision is PendingDecision.LifeEventReveal) {
+                val card = decision.card
+                val cutscene = EventCutsceneData(
+                    id = nextCutsceneId++,
+                    category = GameEngine.classifyLifeEventCutscene(card),
+                    title = card.title,
+                    subtitle = card.description,
+                    cashDelta = card.cashDelta
+                )
                 _uiState.update {
                     it.copy(
                         isMoving = false,
                         lastActionBanner = result.logMessage,
                         logs = newLogs,
-                        pendingDecision = result.pendingDecision
+                        pendingDecision = decision,
+                        activeCutscene = cutscene
+                    )
+                }
+            } else if (decision != null) {
+                _uiState.update {
+                    it.copy(
+                        isMoving = false,
+                        lastActionBanner = result.logMessage,
+                        logs = newLogs,
+                        pendingDecision = decision
                     )
                 }
             } else {
                 val burst = if (result.retirementBonus > 0) _uiState.value.confettiBurstId + 1 else _uiState.value.confettiBurstId
                 if (result.retirementBonus > 0) SoundEffects.playMilestoneFanfare()
+                val cashDelta = result.updatedPlayer.cash - active.cash
+                val cutscene = when {
+                    result.retirementBonus > 0 -> EventCutsceneData(
+                        id = nextCutsceneId++,
+                        category = CutsceneCategory.PAYDAY_GOLD,
+                        title = "Retirement Bonus!",
+                        subtitle = "Finished #${result.updatedPlayer.finishOrder} at Retirement Estates!",
+                        cashDelta = result.retirementBonus
+                    )
+                    result.taxPaid > 0 -> EventCutsceneData(
+                        id = nextCutsceneId++,
+                        category = CutsceneCategory.TAX_OR_LOAN,
+                        title = "Taxes Due",
+                        subtitle = "Annual income tax assessment settled.",
+                        cashDelta = -result.taxPaid
+                    )
+                    result.paydaysCollected > 0 || (result.landedTileType == TileType.PAYDAY && cashDelta > 0) -> EventCutsceneData(
+                        id = nextCutsceneId++,
+                        category = CutsceneCategory.PAYDAY_GOLD,
+                        title = if (result.paydaysCollected > 1) "${result.paydaysCollected}x Payday Streak!" else "Payday Collected!",
+                        subtitle = "Salary paycheck deposited into your account.",
+                        cashDelta = cashDelta.coerceAtLeast(10_000)
+                    )
+                    else -> null
+                }
                 _uiState.update {
                     it.copy(
                         isMoving = false,
                         lastActionBanner = result.logMessage,
                         logs = newLogs,
-                        confettiBurstId = burst
+                        confettiBurstId = burst,
+                        activeCutscene = cutscene
                     )
                 }
-                advanceToNextTurn()
+                if (cutscene != null) {
+                    pendingAdvanceAfterCutscene = true
+                } else {
+                    advanceToNextTurn()
+                }
             }
         }
     }
@@ -204,7 +306,15 @@ class SoloGameViewModel : ViewModel() {
         val active = _uiState.value.activePlayer ?: return
         val (updated, msg) = GameEngine.applyMarriage(active, giftSpin)
         SoundEffects.playMilestoneFanfare()
-        commitDecisionAndAdvanceTurn(updated, msg, triggerConfetti = true)
+        val gift = updated.cash - active.cash
+        val cutscene = EventCutsceneData(
+            id = nextCutsceneId++,
+            category = CutsceneCategory.MARRIAGE,
+            title = "Just Married!",
+            subtitle = "Spun $giftSpin for wedding gifts & added spouse peg!",
+            cashDelta = gift
+        )
+        commitDecisionWithCutscene(updated, msg, triggerConfetti = true, cutscene = cutscene)
     }
 
     fun resolveHousePurchase(house: HouseOption?) {
@@ -218,7 +328,15 @@ class SoloGameViewModel : ViewModel() {
         val active = _uiState.value.activePlayer ?: return
         val (updated, msg) = GameEngine.applyFamilySpin(active, spin)
         SoundEffects.playMilestoneFanfare()
-        commitDecisionAndAdvanceTurn(updated, msg, triggerConfetti = true)
+        val isPet = updated.hasPet && !active.hasPet
+        val cutscene = EventCutsceneData(
+            id = nextCutsceneId++,
+            category = if (isPet) CutsceneCategory.FAMILY_PET else CutsceneCategory.FAMILY_KID,
+            title = if (isPet) "Adopted a Golden Pup!" else if (spin >= 8) "It's Twins!" else "Welcome Baby!",
+            subtitle = if (isPet) "Added pet peg & +$10,000 net worth bonus!" else "Added family peg & +$25,000 bonus per child!",
+            cashDelta = 0
+        )
+        commitDecisionWithCutscene(updated, msg, triggerConfetti = true, cutscene = cutscene)
     }
 
     fun resolveLifeEvent() {
@@ -232,16 +350,57 @@ class SoloGameViewModel : ViewModel() {
     fun resolveStockChoice(invest: Boolean, spin: Int) {
         val active = _uiState.value.activePlayer ?: return
         val (updated, msg) = GameEngine.applyStockInvestment(active, invest, spin)
-        val gained = updated.cash >= active.cash
-        SoundEffects.playEventPop(gained)
-        commitDecisionAndAdvanceTurn(updated, msg, triggerConfetti = gained && updated.cash - active.cash >= 25_000)
+        val delta = updated.cash - active.cash
+        SoundEffects.playEventPop(delta >= 0)
+        val cutscene = EventCutsceneData(
+            id = nextCutsceneId++,
+            category = CutsceneCategory.STOCK_MARKET,
+            title = if (invest) "Stock Market Spin: $spin" else "Safe Bond Dividend",
+            subtitle = if (invest) "Portfolio return settled after $20K stake." else "Guaranteed fixed-income payout!",
+            cashDelta = delta
+        )
+        commitDecisionWithCutscene(updated, msg, triggerConfetti = delta >= 25_000, cutscene = cutscene)
     }
 
     fun resolveNightSchool(enroll: Boolean) {
         val active = _uiState.value.activePlayer ?: return
         val (updated, msg) = GameEngine.applyNightSchool(active, enroll)
-        if (enroll) SoundEffects.playMilestoneFanfare() else SoundEffects.playButtonClick()
-        commitDecisionAndAdvanceTurn(updated, msg, triggerConfetti = enroll)
+        if (enroll) {
+            SoundEffects.playMilestoneFanfare()
+            val cutscene = EventCutsceneData(
+                id = nextCutsceneId++,
+                category = CutsceneCategory.NIGHT_SCHOOL,
+                title = "Night School Graduate!",
+                subtitle = "Earned +$20,000/payday raise (${GameEngine.formatMoney(updated.salary)})!",
+                cashDelta = -20_000
+            )
+            commitDecisionWithCutscene(updated, msg, triggerConfetti = true, cutscene = cutscene)
+        } else {
+            SoundEffects.playButtonClick()
+            commitDecisionAndAdvanceTurn(updated, msg, triggerConfetti = false)
+        }
+    }
+
+    private fun commitDecisionWithCutscene(
+        updated: PlayerState,
+        msg: String,
+        triggerConfetti: Boolean,
+        cutscene: EventCutsceneData
+    ) {
+        val current = _uiState.value
+        val newPlayers = current.players.map { if (it.id == updated.id) updated else it }
+        val newLogs = (current.logs + msg).takeLast(40)
+        pendingAdvanceAfterCutscene = true
+        _uiState.update {
+            it.copy(
+                players = newPlayers,
+                pendingDecision = null,
+                lastActionBanner = msg,
+                logs = newLogs,
+                activeCutscene = cutscene,
+                confettiBurstId = if (triggerConfetti) it.confettiBurstId + 1 else it.confettiBurstId
+            )
+        }
     }
 
     private fun commitDecisionAndAdvanceTurn(updated: PlayerState, msg: String, triggerConfetti: Boolean) {
@@ -252,6 +411,7 @@ class SoloGameViewModel : ViewModel() {
             it.copy(
                 players = newPlayers,
                 pendingDecision = null,
+                activeCutscene = null,
                 lastActionBanner = msg,
                 logs = newLogs,
                 confettiBurstId = if (triggerConfetti) it.confettiBurstId + 1 else it.confettiBurstId

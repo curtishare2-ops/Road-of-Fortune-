@@ -321,3 +321,25 @@ sealed interface PendingDecision {
     data class StockInvestChoice(val stakeCost: Int = 20_000) : PendingDecision
     data class NightSchoolChoice(val tuitionCost: Int = 20_000, val raiseAmount: Int = 20_000) : PendingDecision
 }
+
+enum class CutsceneCategory {
+    PAYDAY_GOLD,
+    TAX_OR_LOAN,
+    CAR_REPAIR,
+    MARRIAGE,
+    FAMILY_KID,
+    FAMILY_PET,
+    STOCK_MARKET,
+    NIGHT_SCHOOL,
+    LIFE_WINDFALL,
+    LIFE_BILL
+}
+
+data class EventCutsceneData(
+    val id: Long,
+    val category: CutsceneCategory,
+    val title: String,
+    val subtitle: String,
+    val cashDelta: Int = 0
+)
+
