@@ -35,8 +35,10 @@ import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -240,8 +242,13 @@ fun PlayerHudStrip(
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Spacer(modifier = Modifier.width(3.dp))
+                                val careerLine = if (player.salary > 0) {
+                                    "${player.careerTitle} (${GameEngine.formatMoney(player.salary)})"
+                                } else {
+                                    player.careerTitle
+                                }
                                 Text(
-                                    text = player.careerTitle,
+                                    text = careerLine,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFFE0F2FE),
                                     maxLines = 1,
@@ -271,6 +278,21 @@ fun PlayerHudStrip(
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                                         color = if (player.cash >= 0) Color(0xFF0F172A) else Color(0xFFDC2626),
                                         maxLines = 1
+                                    )
+                                }
+                            }
+                            if (player.loanDebt > 0) {
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xFFFEE2E2)
+                                ) {
+                                    Text(
+                                        text = "Loan: -${GameEngine.formatMoney(player.loanDebt)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color(0xFFB91C1C),
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                     )
                                 }
                             }
@@ -493,12 +515,15 @@ fun TurnHistorySheet(
 fun PendingDecisionDialog(
     decision: PendingDecision,
     player: PlayerState,
+    turboMode: Boolean = false,
     onChooseStartPath: (PathChoice) -> Unit,
     onChooseCareer: (CareerOption) -> Unit,
     onMarriageSpinResult: (Int) -> Unit,
     onChooseHouse: (HouseOption?) -> Unit,
     onFamilySpinResult: (Int) -> Unit,
-    onAcknowledgeEvent: () -> Unit
+    onAcknowledgeEvent: () -> Unit,
+    onChooseStockInvest: (Boolean, Int) -> Unit,
+    onChooseNightSchool: (Boolean) -> Unit
 ) {
     val cardAccentColor = when (decision) {
         PendingDecision.ChooseStartPath -> Color(0xFF2563EB)
@@ -506,6 +531,8 @@ fun PendingDecisionDialog(
         PendingDecision.MarriageStop -> Color(0xFFEC4899)
         is PendingDecision.BuyHouseStop -> Color(0xFFF97316)
         PendingDecision.FamilySpinStop -> Color(0xFFEC4899)
+        is PendingDecision.StockInvestChoice -> Color(0xFF6366F1)
+        is PendingDecision.NightSchoolChoice -> Color(0xFF06B6D4)
         is PendingDecision.LifeEventReveal -> if (decision.card.isGood) Color(0xFF10B981) else Color(0xFFF59E0B)
     }
 
@@ -515,6 +542,8 @@ fun PendingDecisionDialog(
         PendingDecision.MarriageStop -> Icons.Rounded.Favorite
         is PendingDecision.BuyHouseStop -> Icons.Rounded.Home
         PendingDecision.FamilySpinStop -> Icons.Rounded.ChildCare
+        is PendingDecision.StockInvestChoice -> Icons.Rounded.TrendingUp
+        is PendingDecision.NightSchoolChoice -> Icons.Rounded.MenuBook
         is PendingDecision.LifeEventReveal -> if (decision.card.isGood) Icons.Rounded.AutoAwesome else Icons.Rounded.AttachMoney
     }
 
@@ -524,6 +553,8 @@ fun PendingDecisionDialog(
         PendingDecision.MarriageStop -> "Wedding Bell Chapel!"
         is PendingDecision.BuyHouseStop -> "Dream Real Estate"
         PendingDecision.FamilySpinStop -> "Family & Pet Park!"
+        is PendingDecision.StockInvestChoice -> "Market Exchange"
+        is PendingDecision.NightSchoolChoice -> "Night School Boost"
         is PendingDecision.LifeEventReveal -> decision.card.title
     }
 
@@ -604,8 +635,8 @@ fun PendingDecisionDialog(
                                         Icon(Icons.Rounded.School, contentDescription = null, tint = Color.White)
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("College Path (-$20,000)", style = MaterialTheme.typography.titleMedium, color = Color(0xFF0F172A))
-                                        Text("Unlock top degree salaries ($85K–$125K)", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF475569))
+                                        Text("College Path (+$50K Loan)", style = MaterialTheme.typography.titleMedium, color = Color(0xFF0F172A))
+                                        Text("Unlock top degree salaries ($50K–$120K)", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF475569))
                                     }
                                 }
                             }
@@ -635,8 +666,8 @@ fun PendingDecisionDialog(
                                         Icon(Icons.Rounded.Work, contentDescription = null, tint = Color.White)
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Career Fast-Track ($0)", style = MaterialTheme.typography.titleMedium, color = Color(0xFF0F172A))
-                                        Text("Earn paydays immediately ($65K–$80K)", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF475569))
+                                        Text("Career Fast-Track ($0 Loan)", style = MaterialTheme.typography.titleMedium, color = Color(0xFF0F172A))
+                                        Text("Earn paydays immediately ($40K–$80K)", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF475569))
                                     }
                                 }
                             }
@@ -705,15 +736,32 @@ fun PendingDecisionDialog(
                                     onMarriageSpinResult(result)
                                 },
                                 wheelSize = 188.dp,
-                                ctaLabel = "GIFT!"
+                                ctaLabel = "GIFT!",
+                                turboMode = turboMode
                             )
                         }
 
                         is PendingDecision.BuyHouseStop -> {
                             Text(
-                                text = "Your Cash: ${GameEngine.formatMoney(player.cash)}",
+                                text = decision.tierLabel,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFF1D4ED8)
+                            )
+                            Text(
+                                text = buildString {
+                                    append("Cash: ${GameEngine.formatMoney(player.cash)}")
+                                    if (player.houseValue > 0) {
+                                        append(" • Trade-in: +${GameEngine.formatMoney(player.houseValue)}")
+                                    }
+                                },
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Color(0xFF16A34A)
+                                color = Color(0xFF16A34A),
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "Shortfall auto-adds a $50,000 Bank Mortgage",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF64748B)
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             decision.options.forEachIndexed { idx, house ->
@@ -757,7 +805,7 @@ fun PendingDecisionDialog(
                                     .heightIn(min = 48.dp)
                                     .testTag("skip_house_button")
                             ) {
-                                Text("Keep Renting ($0)")
+                                Text(if (player.houseName.isNotBlank()) "Keep Current Home ($0)" else "Keep Renting ($0)")
                             }
                         }
 
@@ -779,8 +827,80 @@ fun PendingDecisionDialog(
                                     onFamilySpinResult(result)
                                 },
                                 wheelSize = 188.dp,
-                                ctaLabel = "SPIN!"
+                                ctaLabel = "SPIN!",
+                                turboMode = turboMode
                             )
+                        }
+
+                        is PendingDecision.StockInvestChoice -> {
+                            var spinning by remember { mutableStateOf(false) }
+                            Text(
+                                text = "Invest ${GameEngine.formatMoney(decision.stakeCost)} in Growth Stocks or take a guaranteed $10,000 Bond Dividend!",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFF475569),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Spin 8–10: $55K • 4–7: $30K • 1–3: $10K",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFF4F46E5),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            SpinWheel(
+                                enabled = !spinning,
+                                isSpinning = spinning,
+                                onSpinStarted = { spinning = true },
+                                onSpinResult = { result ->
+                                    spinning = false
+                                    onChooseStockInvest(true, result)
+                                },
+                                wheelSize = 172.dp,
+                                ctaLabel = "INVEST",
+                                turboMode = turboMode
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = { onChooseStockInvest(false, 0) },
+                                enabled = !spinning,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("safe_dividend_button")
+                            ) {
+                                Text("Collect Safe $10,000 Dividend")
+                            }
+                        }
+
+                        is PendingDecision.NightSchoolChoice -> {
+                            Text(
+                                text = "Pay ${GameEngine.formatMoney(decision.tuitionCost)} tuition for Night School to boost your salary by +${GameEngine.formatMoney(decision.raiseAmount)} per payday!",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFF475569),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Button(
+                                onClick = { onChooseNightSchool(true) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0891B2)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .testTag("enroll_night_school_button")
+                            ) {
+                                Text("Enroll (-$20K for +$20K/Payday)")
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { onChooseNightSchool(false) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("skip_night_school_button")
+                            ) {
+                                Text("Skip & Keep Cash")
+                            }
                         }
 
                         is PendingDecision.LifeEventReveal -> {

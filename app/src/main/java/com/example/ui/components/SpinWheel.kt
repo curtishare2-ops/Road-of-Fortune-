@@ -72,7 +72,8 @@ fun SpinWheel(
     onSpinResult: (Int) -> Unit,
     modifier: Modifier = Modifier,
     wheelSize: Dp = 220.dp,
-    ctaLabel: String = "SPIN"
+    ctaLabel: String = "SPIN",
+    turboMode: Boolean = false
 ) {
     val context = LocalContext.current
     val rotation = remember { Animatable(0f) }
@@ -103,13 +104,14 @@ fun SpinWheel(
         val jitter = Random.nextFloat() * 14f - 7f
         val currentMod = ((rotation.value % 360f) + 360f) % 360f
         val deltaMod = ((targetAngleMod - currentMod) % 360f + 360f) % 360f
-        val targetRotation = rotation.value + 5 * 360f + deltaMod + jitter
+        val spinLaps = if (turboMode) 3 else 5
+        val targetRotation = rotation.value + spinLaps * 360f + deltaMod + jitter
 
         scope.launch {
             rotation.animateTo(
                 targetValue = targetRotation,
                 animationSpec = tween(
-                    durationMillis = 2300,
+                    durationMillis = if (turboMode) 650 else 2100,
                     easing = CubicBezierEasing(0.10f, 0.88f, 0.20f, 1.0f)
                 )
             ) {

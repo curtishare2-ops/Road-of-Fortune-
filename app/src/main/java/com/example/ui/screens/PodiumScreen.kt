@@ -180,8 +180,14 @@ fun PodiumScreen(
                                             text = player.name,
                                             style = MaterialTheme.typography.titleLarge
                                         )
+                                        val breakdown = buildString {
+                                            append("Cash ${GameEngine.formatMoney(player.cash)} • Home ${GameEngine.formatMoney(player.houseValue)} • Life ${GameEngine.formatMoney(player.familyLifeBonus)}")
+                                            if (player.loanDebt > 0) {
+                                                append(" • Loan -${GameEngine.formatMoney(player.loanDebt)}")
+                                            }
+                                        }
                                         Text(
-                                            text = "Cash ${GameEngine.formatMoney(player.cash)} • Home ${GameEngine.formatMoney(player.houseValue)} • Life ${GameEngine.formatMoney(player.familyLifeBonus)}",
+                                            text = breakdown,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

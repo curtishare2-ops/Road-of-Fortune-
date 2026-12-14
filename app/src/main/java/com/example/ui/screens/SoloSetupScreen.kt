@@ -196,7 +196,7 @@ fun SoloSetupScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Fast Bot Speed", style = MaterialTheme.typography.labelLarge)
                                 Text(
-                                    "1.5s bot turns instead of 3.5s",
+                                    "~1s fast bot turns instead of ~2.5s",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

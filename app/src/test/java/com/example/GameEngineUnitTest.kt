@@ -6,15 +6,22 @@ import com.example.model.BotPersonality
 import com.example.model.PathChoice
 import com.example.model.PendingDecision
 import com.example.model.PlayerState
+import com.example.model.TileType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GameEngineUnitTest {
 
     @Test
-    fun collegeAndCareerBranchesMergeCleanlyAtTile19() {
-        assertEquals(64, RoadOfFortuneBoard.tiles.size)
+    fun expanded490TileBoardBranchesMergeAtTile61() {
+        assertEquals(490, RoadOfFortuneBoard.tiles.size)
+        assertEquals(61, RoadOfFortuneBoard.MERGE_TILE)
+        assertEquals(36, RoadOfFortuneBoard.COLLEGE_END_TILE)
+        assertEquals(60, RoadOfFortuneBoard.CAREER_END_TILE)
+        assertEquals(489, RoadOfFortuneBoard.RETIREMENT_TILE)
+
         assertEquals(
             RoadOfFortuneBoard.MERGE_TILE,
             RoadOfFortuneBoard.nextTileIndex(RoadOfFortuneBoard.COLLEGE_END_TILE, PathChoice.COLLEGE)
@@ -23,29 +30,65 @@ class GameEngineUnitTest {
             RoadOfFortuneBoard.MERGE_TILE,
             RoadOfFortuneBoard.nextTileIndex(RoadOfFortuneBoard.CAREER_END_TILE, PathChoice.CAREER)
         )
+        // Payday tiles should be spaced every 14 tiles along the main highway
+        assertEquals(TileType.PAYDAY, RoadOfFortuneBoard.getTile(61).type)
+        assertEquals(TileType.PAYDAY, RoadOfFortuneBoard.getTile(75).type)
+        assertEquals(TileType.PAYDAY, RoadOfFortuneBoard.getTile(89).type)
     }
 
     @Test
-    fun playerStopsOnMandatoryStopSpacesAndCollectsPayday() {
-        val player = PlayerState(
-            id = "p1",
-            name = "Tester",
+    fun collegeLoanPaydaysAndProportionalTaxesMatchClassicScale() {
+        val freshDriver = PlayerState(id = "p1", name = "Tester", cash = 20_000)
+        val (collegeStudent, _) = GameEngine.applyStartPathChoice(freshDriver, PathChoice.COLLEGE)
+        assertEquals(50_000, collegeStudent.loanDebt)
+        assertEquals(20_000, collegeStudent.cash)
+
+        // Start career branch -> stop at tile 39 (STOP_CAREER)
+        val careerStart = PlayerState(
+            id = "p2",
+            name = "FastTrack",
             pathChoice = PathChoice.CAREER.name,
-            tileIndex = 11,
-            cash = 25_000,
-            salary = 75_000,
-            careerTitle = "Executive Chef"
+            tileIndex = 37,
+            cash = 20_000,
+            salary = 60_000,
+            careerTitle = "Salesperson"
         )
-        // Spinning 5 from tile 11 must stop early at tile 12 (STOP_CAREER)
-        val stopResult = GameEngine.advancePlayer(player, spin = 5, finishedCountSoFar = 0)
-        assertEquals(RoadOfFortuneBoard.CAREER_START_TILE + 1, stopResult.updatedPlayer.tileIndex)
+        val stopResult = GameEngine.advancePlayer(careerStart, spin = 5, finishedCountSoFar = 0)
+        assertEquals(39, stopResult.updatedPlayer.tileIndex)
         assertTrue(stopResult.pendingDecision is PendingDecision.ChooseCareer)
 
-        // From tile 12, spinning 4 passes tile 13 (Payday) and lands on 16 (Payday)
-        val paydayPlayer = player.copy(tileIndex = 12)
-        val paydayResult = GameEngine.advancePlayer(paydayPlayer, spin = 4, finishedCountSoFar = 0)
-        assertEquals(2, paydayResult.paydaysCollected)
-        assertEquals(25_000 + 150_000, paydayResult.updatedPlayer.cash)
+        // Exact salary Payday: tile 73 + spin 5 passes tile 75 (Payday)
+        val earner = careerStart.copy(tileIndex = 73, salary = 80_000, careerTitle = "Software Engineer")
+        val paydayResult = GameEngine.advancePlayer(earner, spin = 5, finishedCountSoFar = 0)
+        assertEquals(1, paydayResult.paydaysCollected)
+        assertEquals(20_000 + 80_000, paydayResult.updatedPlayer.cash)
+
+        // Proportional tax brackets ($10K - $30K)
+        assertEquals(30_000, GameEngine.calculateTaxDue(earner.copy(salary = 120_000, careerTitle = "Neurosurgeon")))
+        assertEquals(22_000, GameEngine.calculateTaxDue(earner.copy(salary = 80_000, careerTitle = "Software Engineer")))
+        assertEquals(16_000, GameEngine.calculateTaxDue(earner.copy(salary = 60_000, careerTitle = "Salesperson")))
+        assertEquals(10_000, GameEngine.calculateTaxDue(earner.copy(salary = 50_000, careerTitle = "Teacher")))
+    }
+
+    @Test
+    fun stockInvestmentNightSchoolAndTieredHousingWithMortgages() {
+        val investor = PlayerState(id = "s1", cash = 40_000, salary = 70_000)
+        val (richInvestor, _) = GameEngine.applyStockInvestment(investor, invest = true, spin = 9)
+        assertEquals(75_000, richInvestor.cash)
+
+        val (raisedPlayer, _) = GameEngine.applyNightSchool(richInvestor, enroll = true)
+        assertEquals(55_000, raisedPlayer.cash)
+        assertEquals(90_000, raisedPlayer.salary)
+
+        // Buying $140K Townhouse Loft with $55K cash auto-adds $100K bank mortgage ($50K increments)
+        val townhouse = RoadOfFortuneBoard.starterHouses.last()
+        val (homeOwner, _) = GameEngine.applyHousePurchase(raisedPlayer, townhouse)
+        assertEquals("Townhouse Loft", homeOwner.houseName)
+        assertEquals(175_000, homeOwner.houseValue)
+        assertEquals(100_000, homeOwner.loanDebt)
+        assertEquals(15_000, homeOwner.cash)
+        // Net worth = cash(15k) + houseValue(175k) - loanDebt(100k) = 90k
+        assertEquals(90_000, homeOwner.totalNetWorth)
     }
 
     @Test
@@ -53,22 +96,22 @@ class GameEngineUnitTest {
         assertEquals(PathChoice.COLLEGE, GameEngine.chooseBotStartPath(BotPersonality.CAREER_CLIMBER))
         assertEquals(PathChoice.CAREER, GameEngine.chooseBotStartPath(BotPersonality.SAFE_SAVER))
 
-        val richSafeBot = PlayerState(
+        val safeBot = PlayerState(
             id = "b1",
             bot = true,
             botPersonality = BotPersonality.SAFE_SAVER.name,
-            cash = 100_000
+            cash = 70_000
         )
-        // Safe saver skips $90K condo when cash is below $120K buffer
-        assertEquals(null, GameEngine.chooseBotHouse(richSafeBot, RoadOfFortuneBoard.houseOptions))
+        // Safe saver avoids Starter Homes when cash - 20k < $80K
+        assertNull(GameEngine.chooseBotHouse(safeBot, RoadOfFortuneBoard.starterHouses))
 
         val riskBot = PlayerState(
             id = "b2",
             bot = true,
             botPersonality = BotPersonality.RISK_TAKER.name,
-            cash = 230_000
+            cash = 420_000
         )
-        // Risk taker splurges on Luxury Villa
-        assertEquals("Luxury Villa", GameEngine.chooseBotHouse(riskBot, RoadOfFortuneBoard.houseOptions)?.name)
+        // Risk taker splurges on top Luxury Estate when within buying + credit reach
+        assertEquals("Beverly Grand Estate", GameEngine.chooseBotHouse(riskBot, RoadOfFortuneBoard.luxuryHouses)?.name)
     }
 }

@@ -3,88 +3,207 @@ package com.example.game
 import com.example.model.BoardTile
 import com.example.model.CareerOption
 import com.example.model.HouseOption
+import com.example.model.HousingTier
 import com.example.model.LifeEventCard
 import com.example.model.LifeStage
 import com.example.model.PathChoice
 import com.example.model.TileType
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.sin
 
 object RoadOfFortuneBoard {
 
     const val START_TILE = 0
     const val COLLEGE_START_TILE = 1
-    const val COLLEGE_END_TILE = 10
-    const val CAREER_START_TILE = 11
-    const val CAREER_END_TILE = 18
-    const val MERGE_TILE = 19
-    const val RETIREMENT_TILE = 63
+    const val COLLEGE_END_TILE = 36
+    const val CAREER_START_TILE = 37
+    const val CAREER_END_TILE = 60
+    const val MERGE_TILE = 61
+    const val RETIREMENT_TILE = 489
+
+    const val WORLD_HALF_EXTENT = 1350f
+    const val COLLEGE_STUDENT_LOAN = 50_000
+    const val BANK_LOAN_INCREMENT = 50_000
+
+    // --- Rebalanced Classic Game of Life Economy ---
 
     val collegeCareers: List<CareerOption> = listOf(
-        CareerOption("Neurosurgeon", 125_000, true, "MD"),
-        CareerOption("AI Architect", 115_000, true, "Tech"),
-        CareerOption("Aerospace Engineer", 105_000, true, "STEM"),
-        CareerOption("Corporate Counsel", 100_000, true, "Law"),
-        CareerOption("Creative Director", 90_000, true, "Design"),
-        CareerOption("Marine Biologist", 85_000, true, "Science")
+        CareerOption("Doctor / Surgeon", 115_000, requiresCollege = true, badge = "MD"),
+        CareerOption("Neurosurgeon", 120_000, requiresCollege = true, badge = "MD+"),
+        CareerOption("Lawyer", 90_000, requiresCollege = true, badge = "JD"),
+        CareerOption("Software Engineer", 80_000, requiresCollege = true, badge = "TECH"),
+        CareerOption("Accountant", 70_000, requiresCollege = true, badge = "CPA"),
+        CareerOption("Teacher", 50_000, requiresCollege = true, badge = "EDU")
     )
 
     val tradeCareers: List<CareerOption> = listOf(
-        CareerOption("Executive Chef", 75_000, false, "Food"),
-        CareerOption("Fire Captain", 72_000, false, "Hero"),
-        CareerOption("Pro Racer", 80_000, false, "Sport"),
-        CareerOption("Touring Musician", 65_000, false, "Arts"),
-        CareerOption("Sales Lead", 78_000, false, "Biz"),
-        CareerOption("Master Carpenter", 70_000, false, "Craft")
+        CareerOption("Athlete / Entertainer", 80_000, requiresCollege = false, badge = "STAR", highTaxVolatility = true),
+        CareerOption("Salesperson", 60_000, requiresCollege = false, badge = "BIZ"),
+        CareerOption("Police Officer", 55_000, requiresCollege = false, badge = "HERO"),
+        CareerOption("Mechanic / Technician", 50_000, requiresCollege = false, badge = "TECH"),
+        CareerOption("Artist", 40_000, requiresCollege = false, badge = "ARTS")
     )
 
-    val houseOptions: List<HouseOption> = listOf(
+    val starterHouses: List<HouseOption> = listOf(
         HouseOption(
-            name = "Starter Condo",
-            cost = 90_000,
-            resaleValue = 115_000,
-            tagline = "Cozy city loft with rooftop garden"
+            name = "Cozy Studio Condo",
+            cost = 80_000,
+            resaleValue = 100_000,
+            tagline = "Bright starter loft near the plaza",
+            tier = HousingTier.STARTER
         ),
         HouseOption(
-            name = "Suburban Home",
-            cost = 180_000,
-            resaleValue = 230_000,
-            tagline = "Sunny yard, picket fence & double garage"
+            name = "Bungalow Cottage",
+            cost = 110_000,
+            resaleValue = 135_000,
+            tagline = "White picket fence & sunny porch",
+            tier = HousingTier.STARTER
         ),
         HouseOption(
-            name = "Luxury Villa",
-            cost = 320_000,
-            resaleValue = 430_000,
-            tagline = "Infinity pool, palm courtyard & ocean view"
+            name = "Townhouse Loft",
+            cost = 140_000,
+            resaleValue = 175_000,
+            tagline = "Two-story brick townhome",
+            tier = HousingTier.STARTER
         )
     )
 
-    val lifeEventCards: List<LifeEventCard> = listOf(
-        LifeEventCard("Viral Pet Video!", "Your pup learned to skateboard. Collect ad revenue!", 25_000),
-        LifeEventCard("Emergency Root Canal", "Ouch! Emergency dental spa trip required.", -10_000),
-        LifeEventCard("Food Truck Pop-Up Hits Big", "Your weekend taco stand sold out! Collect profits.", 30_000),
-        LifeEventCard("Surprise Tax Refund", "Your accountant found hidden credits!", 18_000),
-        LifeEventCard("Dropped Phone in Pool", "Splashdown! Upgrade to a waterproof phone.", -4_000),
-        LifeEventCard("Won Local Bake-Off", "Blue ribbon sourdough! Collect prize money.", 12_000),
-        LifeEventCard("Roof Leak Repair", "Stormy weather calls for shiny new shingles.", -15_000),
-        LifeEventCard("Indie Game Goes Gold", "Side project topped the charts!", 40_000),
-        LifeEventCard("Speeding Ticket", "Forgot to ease off the turbo pedal.", -5_000),
-        LifeEventCard("Vintage Comic Find", "Found a mint #1 issue in the attic!", 22_000),
-        LifeEventCard("Fancy Wedding Gift", "Splurged on a crystal espresso machine for friends.", -6_000),
-        LifeEventCard("Solar Panel Rebate", "Clean energy savings pay off big!", 16_000),
-        LifeEventCard("Car Tune-Up", "Fresh tires and glossy wax job.", -7_000),
-        LifeEventCard("Game Show Winner!", "Nailed the bonus lightning round!", 35_000),
-        LifeEventCard("Concert VIP Tickets", "Front row seats—totally worth it!", -8_000),
-        LifeEventCard("Stock Dividend Surge", "Patient investing pays a juicy bonus!", 28_000),
-        LifeEventCard("Gourmet Coffee Habit", "A year of oat-milk cortados adds up.", -3_000),
-        LifeEventCard("Best Neighbor Award", "Community block party prize!", 10_000),
-        LifeEventCard("Weekend Ski Trip", "Fresh powder and hot cocoa lodges.", -9_000),
-        LifeEventCard("Startup Exit Bonus", "Early shares finally vested!", 50_000),
-        LifeEventCard("Lost Luggage Fee", "Had to buy a whole vacation wardrobe.", -6_000),
-        LifeEventCard("Patent Royalty Check", "Your kitchen gadget is a hit!", 24_000),
-        LifeEventCard("Garage Band Reunion", "Sold out the local amphitheater!", 15_000),
-        LifeEventCard("Home Gym Upgrade", "New smart bike and kettlebells.", -5_000)
+    val familyHouses: List<HouseOption> = listOf(
+        HouseOption(
+            name = "Suburban Colonial",
+            cost = 180_000,
+            resaleValue = 230_000,
+            tagline = "Spacious lawn & double garage",
+            tier = HousingTier.FAMILY
+        ),
+        HouseOption(
+            name = "Ranch Residence",
+            cost = 230_000,
+            resaleValue = 290_000,
+            tagline = "Family Valley hillside retreat",
+            tier = HousingTier.FAMILY
+        ),
+        HouseOption(
+            name = "Brick Tudor Home",
+            cost = 280_000,
+            resaleValue = 355_000,
+            tagline = "Four bedrooms & sunlit sunroom",
+            tier = HousingTier.FAMILY
+        )
     )
 
-    val tiles: List<BoardTile> = buildBoardTiles()
+    val luxuryHouses: List<HouseOption> = listOf(
+        HouseOption(
+            name = "Oceanview Villa",
+            cost = 350_000,
+            resaleValue = 450_000,
+            tagline = "Infinity pool & coastal terrace",
+            tier = HousingTier.LUXURY
+        ),
+        HouseOption(
+            name = "Hilltop Manor",
+            cost = 425_000,
+            resaleValue = 550_000,
+            tagline = "Grand courtyard & palm drive",
+            tier = HousingTier.LUXURY
+        ),
+        HouseOption(
+            name = "Beverly Grand Estate",
+            cost = 500_000,
+            resaleValue = 660_000,
+            tagline = "Landmark estate overlooking the bay",
+            tier = HousingTier.LUXURY
+        )
+    )
+
+    val houseOptions: List<HouseOption> = starterHouses + familyHouses + luxuryHouses
+
+    fun housesForTile(tileIndex: Int): List<HouseOption> = when {
+        tileIndex < 220 -> starterHouses
+        tileIndex < 355 -> familyHouses
+        else -> luxuryHouses
+    }
+
+    fun housingTierLabel(tileIndex: Int): String = when {
+        tileIndex < 220 -> "Starter Homes ($80K–$140K)"
+        tileIndex < 355 -> "Family Homes ($180K–$280K)"
+        else -> "Luxury Estates ($350K–$500K)"
+    }
+
+    // Life Events scaled strictly to $5,000 - $35,000
+    val lifeEventCards: List<LifeEventCard> = listOf(
+        LifeEventCard("Viral Pet Video!", "Your pup skateboarded into stardom!", 20_000),
+        LifeEventCard("Emergency Root Canal", "Ouch! Quick dental rescue.", -10_000),
+        LifeEventCard("Weekend Food Truck", "Sold out artisan tacos at the park!", 25_000),
+        LifeEventCard("Surprise Tax Refund", "Your CPA uncovered hidden deductions!", 15_000),
+        LifeEventCard("Pool Splashdown", "Dropped phone in the pool—replacement needed.", -5_000),
+        LifeEventCard("Bake-Off Champion", "Won the Golden Whisk trophy!", 12_000),
+        LifeEventCard("Storm Roof Repair", "Replaced weathered shingles.", -15_000),
+        LifeEventCard("Indie App Hit", "Weekend app topped the store charts!", 35_000),
+        LifeEventCard("Speeding Ticket", "Forgot to ease off in the suburbs.", -5_000),
+        LifeEventCard("Attic Comic Find", "Mint-condition #1 collector issue!", 18_000),
+        LifeEventCard("Wedding Gift Splurge", "Bought friends a crystal espresso bar.", -6_000),
+        LifeEventCard("Solar Rebate Check", "Clean rooftop energy pays back!", 15_000),
+        LifeEventCard("Car Tune-Up", "Fresh tires, alignment & wax job.", -7_000),
+        LifeEventCard("Game Show Spin!", "Nailed the lightning bonus round!", 30_000),
+        LifeEventCard("Front-Row Concert", "VIP passes for the big tour!", -8_000),
+        LifeEventCard("Dividend Payout", "Quarterly portfolio surge!", 22_000),
+        LifeEventCard("Gourmet Coffee Year", "Artisan oat-milk lattes added up.", -5_000),
+        LifeEventCard("Best Neighbor Award", "Block party community prize!", 10_000),
+        LifeEventCard("Mountain Ski Trip", "Cozy lodge weekend & lift passes.", -10_000),
+        LifeEventCard("Patent Royalty", "Your kitchen gadget is everywhere!", 28_000),
+        LifeEventCard("Lost Luggage Fee", "Emergency vacation wardrobe.", -6_000),
+        LifeEventCard("Garage Band Reunion", "Sold out the waterfront amphitheater!", 15_000),
+        LifeEventCard("Home Gym Setup", "New smart bike & dumbbells.", -8_000),
+        LifeEventCard("Charity Auction Win", "Resold rare vintage poster!", 24_000),
+        LifeEventCard("Car Insurance Deductible", "Minor fender-bender downtown.", -12_000),
+        LifeEventCard("Freelance Consulting", "Weekend design sprint paid off!", 16_000)
+    )
+
+    // --- 3D World Terrain & River Height Functions (Shared by Board & 3D Renderer) ---
+
+    fun riverCenterZ(x: Float): Float = -430f + 135f * sin(x * 0.0024f)
+
+    fun isInRiver(x: Float, z: Float): Boolean {
+        val rz = riverCenterZ(x)
+        return kotlin.math.abs(z - rz) < 95f
+    }
+
+    fun isInOceanBay(x: Float, z: Float): Boolean {
+        return z < -1230f || (x > 1220f && z < -450f)
+    }
+
+    fun terrainHeight(x: Float, z: Float): Float {
+        if (isInOceanBay(x, z)) return -26f
+        val distToRiver = kotlin.math.abs(z - riverCenterZ(x))
+        val rollingHill = (
+            18f * sin(x * 0.0023f + 0.5f) * cos(z * 0.0021f - 0.3f) +
+                14f * cos((x + z) * 0.0017f) +
+                16f
+            ).coerceAtLeast(4f)
+        if (distToRiver < 120f) {
+            val t = ((distToRiver - 68f) / 52f).coerceIn(0f, 1f)
+            return -22f * (1f - t) + rollingHill * t
+        }
+        return rollingHill
+    }
+
+    fun roadDeckHeight(x: Float, z: Float): Float {
+        val distToRiver = kotlin.math.abs(z - riverCenterZ(x))
+        val terrain = terrainHeight(x, z)
+        return if (distToRiver < 145f) {
+            // Smooth bridge arch over the river!
+            val archT = 1f - (distToRiver / 145f).coerceIn(0f, 1f)
+            max(terrain + 6f, 12f + 26f * archT)
+        } else {
+            terrain + 6f
+        }
+    }
+
+    val tiles: List<BoardTile> = build490BoardTiles()
 
     fun getTile(index: Int): BoardTile = tiles[index.coerceIn(0, RETIREMENT_TILE)]
 
@@ -98,191 +217,264 @@ object RoadOfFortuneBoard {
         }
     }
 
-    private fun buildBoardTiles(): List<BoardTile> {
-        val list = ArrayList<BoardTile>(64)
+    private fun build490BoardTiles(): List<BoardTile> {
+        val list = ArrayList<BoardTile>(490)
 
         // 0: Start Junction
+        val startX = -760f
+        val startZ = 980f
+
+        // 1..36: College District Loop (36 tiles around University Campus)
+        val collegeWaypoints = listOf(
+            -760f to 980f,
+            -980f to 960f,
+            -1160f to 780f,
+            -1180f to 520f,
+            -1040f to 310f,
+            -780f to 270f,
+            -560f to 390f,
+            -420f to 520f
+        )
+        val collegePts = samplePolylineEqually(collegeWaypoints, 37).drop(1) // 36 points
+
+        // 37..60: Career Fast-Track (24 tiles around Starter Plaza)
+        val careerWaypoints = listOf(
+            -760f to 980f,
+            -500f to 1050f,
+            -220f to 1010f,
+            -130f to 800f,
+            -260f to 620f,
+            -400f to 530f
+        )
+        val careerPts = samplePolylineEqually(careerWaypoints, 25).drop(1) // 24 points
+
+        // 61..489: Main Winding 6-Zone Multi-Stage Highway (429 tiles)
+        val mainWaypoints = listOf(
+            // Merge into Starter Suburbs (61..145)
+            -380f to 490f,
+            -140f to 440f,
+            120f to 520f,
+            340f to 720f,
+            160f to 940f,
+            380f to 1080f,
+            720f to 1040f,
+            960f to 860f,
+            1060f to 600f,
+            // Downtown Career Zone (146..245)
+            1020f to 320f,
+            760f to 220f,
+            460f to 320f,
+            240f to 210f,
+            120f to 20f,
+            360f to -110f,
+            740f to -80f,
+            1060f to 20f,
+            1160f to -180f,
+            // Cross Stone Arch Bridge #1 into Family Valley (246..340)
+            920f to -280f,
+            600f to -240f,
+            460f to -340f, // crosses river
+            260f to -180f,
+            -60f to -60f,
+            -380f to -160f,
+            -700f to -60f,
+            -980f to -180f,
+            -1140f to -380f,
+            // Cross Red Suspension Bridge #2 into Coastline Strip (341..425)
+            -980f to -600f, // crosses river
+            -1120f to -840f,
+            -840f to -1020f,
+            -480f to -860f,
+            -140f to -1040f,
+            240f to -860f,
+            600f to -1040f,
+            960f to -980f,
+            // Golden Years Ridge & Grand Finale (426..489)
+            1140f to -760f,
+            960f to -580f,
+            640f to -640f,
+            300f to -680f,
+            -20f to -740f,
+            -260f to -1120f,
+            160f to -1160f,
+            560f to -1140f,
+            880f to -1060f
+        )
+        val mainPts = samplePolylineEqually(mainWaypoints, 429)
+
+        // Helper for normalized 0..1 coords
+        fun norm(v: Float): Float = ((v + WORLD_HALF_EXTENT) / (WORLD_HALF_EXTENT * 2f)).coerceIn(0.02f, 0.98f)
+
+        // Add Start Tile 0
         list += BoardTile(
             index = 0,
             title = "Start Junction",
-            subtitle = "College or Career?",
+            subtitle = "College ($50K Loan) or Career?",
             type = TileType.START,
-            stage = LifeStage.START_FORK,
-            normX = 0.24f,
-            normY = 0.92f
+            stage = LifeStage.COLLEGE_DISTRICT,
+            worldX = startX,
+            worldY = roadDeckHeight(startX, startZ),
+            worldZ = startZ,
+            yawRad = 0f,
+            normX = norm(startX),
+            normY = norm(startZ),
+            nextTile = null
         )
 
-        // 1..10: College Branch (left scenic loop curving up to merge at 19)
-        val collegeCoords = listOf(
-            0.13f to 0.89f, // 1
-            0.09f to 0.84f, // 2
-            0.10f to 0.78f, // 3
-            0.14f to 0.73f, // 4
-            0.19f to 0.69f, // 5
-            0.25f to 0.66f, // 6
-            0.31f to 0.64f, // 7
-            0.36f to 0.63f, // 8
-            0.41f to 0.62f, // 9
-            0.46f to 0.61f  // 10 STOP: Graduation & Degree Career
-        )
-        val collegeNames = listOf(
-            "Campus Move-In" to "Meet dorm mates",
-            "All-Nighter Coffee" to "Draw Event",
-            "Dean's Honor Roll" to "Bonus scholarship",
-            "Campus Hackathon" to "Draw Event",
-            "Spring Break Roadtrip" to "Draw Event",
-            "Research Lab Gig" to "Draw Event",
-            "Senior Thesis" to "Draw Event",
-            "Alumni Mixer" to "Draw Event",
-            "Finals Week" to "Almost there!",
-            "Graduation Day!" to "Pick Degree Career"
-        )
-        for (i in 0 until 10) {
+        // Add College Branch 1..36
+        for (i in collegePts.indices) {
             val idx = 1 + i
-            val type = if (idx == COLLEGE_END_TILE) TileType.STOP_CAREER else TileType.LIFE_EVENT
+            val (px, pz) = collegePts[i]
+            val nextPt = if (i + 1 < collegePts.size) collegePts[i + 1] else mainPts.first()
+            val yaw = atan2((nextPt.first - px).toDouble(), (nextPt.second - pz).toDouble()).toFloat()
+
+            val (type, title, subtitle) = when {
+                idx == COLLEGE_END_TILE -> Triple(TileType.STOP_CAREER, "Graduation Day!", "Pick a Degree Career")
+                idx == 14 || idx == 28 -> Triple(TileType.PAYDAY, "Campus Stipend", "Pre-grad grant")
+                idx == 20 -> Triple(TileType.STOCK_INVEST, "Campus Startup", "Invest or Collect")
+                idx == 24 -> Triple(TileType.TAXES_DUE, "Book & Lab Fees", "Campus fees due")
+                else -> Triple(TileType.LIFE_EVENT, "Campus Life", "Draw Fortune Card")
+            }
+
             list += BoardTile(
                 index = idx,
-                title = collegeNames[i].first,
-                subtitle = collegeNames[i].second,
+                title = title,
+                subtitle = subtitle,
                 type = type,
-                stage = LifeStage.START_FORK,
-                normX = collegeCoords[i].first,
-                normY = collegeCoords[i].second,
+                stage = LifeStage.COLLEGE_DISTRICT,
+                worldX = px,
+                worldY = roadDeckHeight(px, pz),
+                worldZ = pz,
+                yawRad = yaw,
+                normX = norm(px),
+                normY = norm(pz),
                 nextTile = if (idx == COLLEGE_END_TILE) MERGE_TILE else idx + 1
             )
         }
 
-        // 11..18: Career Fast-Track Branch (right loop curving up to merge at 19)
-        val careerCoords = listOf(
-            0.36f to 0.92f, // 11
-            0.48f to 0.91f, // 12 STOP: Pick Career
-            0.60f to 0.88f, // 13 Payday
-            0.70f to 0.84f, // 14 Event
-            0.73f to 0.78f, // 15 Event
-            0.69f to 0.72f, // 16 Payday
-            0.62f to 0.67f, // 17 Event
-            0.55f to 0.63f  // 18 Event -> merges to 19
-        )
-        val careerSpecs = listOf(
-            Triple("Job Fair", "First steps!", TileType.LIFE_EVENT),
-            Triple("First Career!", "Pick Career Card", TileType.STOP_CAREER),
-            Triple("First Payday!", "Collect Salary", TileType.PAYDAY),
-            Triple("Side Hustle", "Draw Event", TileType.LIFE_EVENT),
-            Triple("Team Outing", "Draw Event", TileType.LIFE_EVENT),
-            Triple("Payday!", "Collect Salary", TileType.PAYDAY),
-            Triple("Big Presentation", "Draw Event", TileType.LIFE_EVENT),
-            Triple("Highway Merge", "Draw Event", TileType.LIFE_EVENT)
-        )
-        for (i in 0 until 8) {
-            val idx = 11 + i
+        // Add Career Fast-Track Branch 37..60
+        for (i in careerPts.indices) {
+            val idx = CAREER_START_TILE + i
+            val (px, pz) = careerPts[i]
+            val nextPt = if (i + 1 < careerPts.size) careerPts[i + 1] else mainPts.first()
+            val yaw = atan2((nextPt.first - px).toDouble(), (nextPt.second - pz).toDouble()).toFloat()
+
+            val (type, title, subtitle) = when (idx) {
+                39 -> Triple(TileType.STOP_CAREER, "First Job Fair!", "Pick Career Card")
+                46, 58 -> Triple(TileType.PAYDAY, "Payday!", "Collect Career Salary")
+                51 -> Triple(TileType.TAXES_DUE, "Payroll Taxes", "Proportional tax")
+                54 -> Triple(TileType.STOCK_INVEST, "Index Fund", "Invest or Collect")
+                else -> Triple(TileType.LIFE_EVENT, "Early Hustle", "Draw Fortune Card")
+            }
+
             list += BoardTile(
                 index = idx,
-                title = careerSpecs[i].first,
-                subtitle = careerSpecs[i].second,
-                type = careerSpecs[i].third,
-                stage = LifeStage.EARLY_CAREER,
-                normX = careerCoords[i].first,
-                normY = careerCoords[i].second,
+                title = title,
+                subtitle = subtitle,
+                type = type,
+                stage = LifeStage.COLLEGE_DISTRICT,
+                worldX = px,
+                worldY = roadDeckHeight(px, pz),
+                worldZ = pz,
+                yawRad = yaw,
+                normX = norm(px),
+                normY = norm(pz),
                 nextTile = if (idx == CAREER_END_TILE) MERGE_TILE else idx + 1
             )
         }
 
-        // 19..63: Main Winding Highway to Retirement Estates
-        val mainCoords = listOf(
-            0.49f to 0.57f, // 19 Merge Payday
-            0.56f to 0.55f, // 20
-            0.64f to 0.54f, // 21
-            0.72f to 0.54f, // 22 Payday
-            0.80f to 0.55f, // 23
-            0.87f to 0.54f, // 24
-            0.90f to 0.49f, // 25
-            0.88f to 0.44f, // 26 STOP: Wedding Bell Chapel
-            0.82f to 0.41f, // 27 Payday
-            0.74f to 0.41f, // 28
-            0.66f to 0.42f, // 29
-            0.58f to 0.43f, // 30
-            0.50f to 0.43f, // 31 Payday
-            0.42f to 0.42f, // 32
-            0.34f to 0.41f, // 33 STOP: Dream Real Estate (Buy House)
-            0.26f to 0.41f, // 34
-            0.18f to 0.42f, // 35 Payday
-            0.12f to 0.40f, // 36
-            0.10f to 0.35f, // 37
-            0.13f to 0.30f, // 38
-            0.20f to 0.28f, // 39 Payday
-            0.28f to 0.28f, // 40 STOP: Stork & Pet Park (Family Spin)
-            0.36f to 0.29f, // 41
-            0.44f to 0.30f, // 42
-            0.52f to 0.30f, // 43 Payday
-            0.60f to 0.29f, // 44
-            0.68f to 0.28f, // 45
-            0.76f to 0.27f, // 46
-            0.84f to 0.25f, // 47 Payday
-            0.89f to 0.21f, // 48
-            0.87f to 0.16f, // 49
-            0.80f to 0.14f, // 50
-            0.72f to 0.14f, // 51 Payday
-            0.64f to 0.15f, // 52
-            0.56f to 0.16f, // 53
-            0.48f to 0.16f, // 54
-            0.40f to 0.15f, // 55 Payday
-            0.32f to 0.14f, // 56
-            0.24f to 0.13f, // 57
-            0.18f to 0.10f, // 58
-            0.23f to 0.06f, // 59 Payday
-            0.31f to 0.05f, // 60
-            0.39f to 0.06f, // 61
-            0.46f to 0.06f, // 62
-            0.54f to 0.07f  // 63 RETIREMENT ESTATES
-        )
+        // Add Main Highway 61..489
+        // Payday every 14 spaces: 61, 75, 89, 103, 117, 131, 145, ... 481
+        val paydaySet = (MERGE_TILE until RETIREMENT_TILE step 14).toSet()
+        val stockTiles = setOf(82, 112, 166, 194, 224, 254, 286, 334, 362, 404, 434, 462)
+        val taxTiles = setOf(98, 138, 180, 210, 240, 278, 320, 350, 398, 446, 474)
+        val nightSchoolTiles = setOf(152, 232)
 
-        for (offset in mainCoords.indices) {
-            val idx = MERGE_TILE + offset
+        for (i in mainPts.indices) {
+            val idx = MERGE_TILE + i
+            val (px, pz) = mainPts[i]
+            val nextPt = if (i + 1 < mainPts.size) mainPts[i + 1] else mainPts[i]
+            val prevPt = if (i > 0) mainPts[i - 1] else mainPts[i]
+            val yaw = atan2((nextPt.first - prevPt.first).toDouble(), (nextPt.second - prevPt.second).toDouble()).toFloat()
+
             val stage = when {
-                idx <= 25 -> LifeStage.EARLY_CAREER
-                idx <= 45 -> LifeStage.FAMILY_AND_HOME
-                idx < RETIREMENT_TILE -> LifeStage.MID_LIFE_WINDFALLS
-                else -> LifeStage.RETIREMENT
+                idx <= 145 -> LifeStage.STARTER_SUBURBS
+                idx <= 245 -> LifeStage.DOWNTOWN_CAREER
+                idx <= 340 -> LifeStage.FAMILY_VALLEY
+                idx <= 425 -> LifeStage.COASTLINE_STRIP
+                else -> LifeStage.GOLDEN_YEARS
             }
-            val (title, subtitle, type) = when (idx) {
-                19 -> Triple("Career Merge Payday", "Collect Salary", TileType.PAYDAY)
-                22 -> Triple("Payday!", "Collect Salary", TileType.PAYDAY)
-                26 -> Triple("Wedding Chapel", "Get Married!", TileType.STOP_MARRIAGE)
-                27 -> Triple("Honeymoon Payday", "Collect Salary", TileType.PAYDAY)
-                31 -> Triple("Payday!", "Collect Salary", TileType.PAYDAY)
-                33 -> Triple("Dream Real Estate", "Buy a House!", TileType.STOP_HOUSE)
-                35 -> Triple("Payday!", "Collect Salary", TileType.PAYDAY)
-                39 -> Triple("Payday!", "Collect Salary", TileType.PAYDAY)
-                40 -> Triple("Family & Pet Park", "Spin for Family!", TileType.STOP_FAMILY)
-                43 -> Triple("Payday!", "Collect Salary", TileType.PAYDAY)
-                47 -> Triple("Mid-Life Payday", "Collect Salary", TileType.PAYDAY)
-                51 -> Triple("Payday!", "Collect Salary", TileType.PAYDAY)
-                55 -> Triple("Windfall Payday", "Collect Salary", TileType.PAYDAY)
-                59 -> Triple("Golden Payday", "Collect Salary", TileType.PAYDAY)
-                63 -> Triple("Retirement Estates", "Final Destination!", TileType.RETIREMENT)
+
+            val (type, title, subtitle) = when {
+                idx == RETIREMENT_TILE -> Triple(TileType.RETIREMENT, "Retirement Estates", "Grand Clubhouse Finish!")
+                idx == 94 -> Triple(TileType.STOP_HOUSE, "Starter Suburbs Realty", "Buy Starter Home ($80K–$140K)")
+                idx == 126 -> Triple(TileType.STOP_MARRIAGE, "Wedding Chapel", "Get Married & Gift Spin!")
+                idx == 190 -> Triple(TileType.STOP_CAREER, "Executive Recruiter", "Optional Career Switch")
+                idx == 268 -> Triple(TileType.STOP_FAMILY, "Family & Pet Park", "Spin for Pet, Baby, or Twins!")
+                idx == 304 -> Triple(TileType.STOP_HOUSE, "Family Valley Homes", "Upgrade Home ($180K–$280K)")
+                idx == 378 -> Triple(TileType.STOP_FAMILY, "Second Family Spin!", "More Backseat Pegs!")
+                idx == 392 -> Triple(TileType.STOP_HOUSE, "Coastline Luxury Estates", "Luxury Villas ($350K–$500K)")
+                idx in paydaySet -> Triple(TileType.PAYDAY, "Payday!", "Collect Exact Salary")
+                idx in nightSchoolTiles -> Triple(TileType.NIGHT_SCHOOL, "Night School & Promotion", "Earn a Raise or New Career!")
+                idx in stockTiles -> Triple(TileType.STOCK_INVEST, "Market Exchange", "Invest or Collect Dividend")
+                idx in taxTiles -> Triple(TileType.TAXES_DUE, "Taxes Due", "Proportional Tax Deduction")
                 else -> {
-                    val flavor = when (idx % 5) {
-                        0 -> "Sunny Boulevard"
-                        1 -> "Lucky Clover Lane"
-                        2 -> "Fortune Plaza"
-                        3 -> "Breezy Overlook"
-                        else -> "Rainbow Crossing"
+                    val streetName = when (stage) {
+                        LifeStage.STARTER_SUBURBS -> "Maple Plaza"
+                        LifeStage.DOWNTOWN_CAREER -> "Skyline Ave"
+                        LifeStage.FAMILY_VALLEY -> "Clover Trail"
+                        LifeStage.COASTLINE_STRIP -> "Boardwalk Blvd"
+                        else -> "Sunset Ridge"
                     }
-                    Triple(flavor, "Draw Life Event", TileType.LIFE_EVENT)
+                    Triple(TileType.LIFE_EVENT, streetName, "Draw Fortune Card")
                 }
             }
+
             list += BoardTile(
                 index = idx,
                 title = title,
                 subtitle = subtitle,
                 type = type,
                 stage = stage,
-                normX = mainCoords[offset].first,
-                normY = mainCoords[offset].second,
+                worldX = px,
+                worldY = roadDeckHeight(px, pz),
+                worldZ = pz,
+                yawRad = yaw,
+                normX = norm(px),
+                normY = norm(pz),
                 nextTile = if (idx == RETIREMENT_TILE) null else idx + 1
             )
         }
 
         return list
+    }
+
+    private fun samplePolylineEqually(waypoints: List<Pair<Float, Float>>, count: Int): List<Pair<Float, Float>> {
+        if (waypoints.size < 2 || count <= 1) return List(count) { waypoints.firstOrNull() ?: (0f to 0f) }
+
+        val cumDist = FloatArray(waypoints.size)
+        var total = 0f
+        for (i in 1 until waypoints.size) {
+            val dx = waypoints[i].first - waypoints[i - 1].first
+            val dz = waypoints[i].second - waypoints[i - 1].second
+            total += hypot(dx, dz)
+            cumDist[i] = total
+        }
+
+        val result = ArrayList<Pair<Float, Float>>(count)
+        var segIdx = 0
+        for (k in 0 until count) {
+            val targetDist = if (count == 1) 0f else total * k.toFloat() / (count - 1).toFloat()
+            while (segIdx < cumDist.size - 2 && cumDist[segIdx + 1] < targetDist) {
+                segIdx++
+            }
+            val segStart = cumDist[segIdx]
+            val segEnd = cumDist[segIdx + 1]
+            val t = if (segEnd > segStart) ((targetDist - segStart) / (segEnd - segStart)).coerceIn(0f, 1f) else 0f
+            val a = waypoints[segIdx]
+            val b = waypoints[segIdx + 1]
+            result += (a.first + (b.first - a.first) * t) to (a.second + (b.second - a.second) * t)
+        }
+        return result
     }
 }

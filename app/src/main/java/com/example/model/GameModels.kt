@@ -60,9 +60,9 @@ enum class SkinTone(val displayName: String, val toneColor: Color) {
 
 enum class BotPersonality(val displayName: String, val tagline: String) {
     NONE("Human", "You are in control"),
-    RISK_TAKER("Risk-Taker", "Chases luxury homes & big swings"),
-    SAFE_SAVER("Safe Saver", "Protects cash & skips risky debt"),
-    CAREER_CLIMBER("Career Climber", "Always picks college & top salary");
+    RISK_TAKER("Risk-Taker", "Chases luxury estates & stock bets"),
+    SAFE_SAVER("Safe Saver", "Protects cash & avoids extra debt"),
+    CAREER_CLIMBER("Career Climber", "Always picks college & top promotions");
 
     companion object {
         fun fromRaw(raw: String?): BotPersonality =
@@ -82,22 +82,32 @@ enum class PathChoice {
 }
 
 enum class LifeStage(val label: String) {
-    START_FORK("Start Fork"),
-    EARLY_CAREER("Early Career"),
-    FAMILY_AND_HOME("Family & Home"),
-    MID_LIFE_WINDFALLS("Mid-Life Windfalls"),
-    RETIREMENT("Retirement")
+    COLLEGE_DISTRICT("College District"),
+    STARTER_SUBURBS("Starter Suburbs"),
+    DOWNTOWN_CAREER("Downtown Career"),
+    FAMILY_VALLEY("Family Valley"),
+    COASTLINE_STRIP("Coastline Strip"),
+    GOLDEN_YEARS("Golden Years")
 }
 
 enum class TileType(val badge: String) {
     START("START"),
     PAYDAY("PAYDAY"),
     LIFE_EVENT("EVENT"),
+    TAXES_DUE("TAXES"),
+    STOCK_INVEST("STOCK"),
+    NIGHT_SCHOOL("SCHOOL"),
     STOP_CAREER("CAREER"),
     STOP_MARRIAGE("WEDDING"),
     STOP_HOUSE("HOUSE"),
     STOP_FAMILY("FAMILY"),
     RETIREMENT("RETIRE")
+}
+
+enum class HousingTier {
+    STARTER,
+    FAMILY,
+    LUXURY
 }
 
 data class BoardTile(
@@ -106,8 +116,12 @@ data class BoardTile(
     val subtitle: String,
     val type: TileType,
     val stage: LifeStage,
-    val normX: Float,
-    val normY: Float,
+    val worldX: Float,
+    val worldY: Float,
+    val worldZ: Float,
+    val yawRad: Float = 0f,
+    val normX: Float = 0.5f,
+    val normY: Float = 0.5f,
     val nextTile: Int? = null
 )
 
@@ -115,14 +129,16 @@ data class CareerOption(
     val title: String,
     val salary: Int,
     val requiresCollege: Boolean,
-    val badge: String
+    val badge: String,
+    val highTaxVolatility: Boolean = false
 )
 
 data class HouseOption(
     val name: String,
     val cost: Int,
     val resaleValue: Int,
-    val tagline: String
+    val tagline: String,
+    val tier: HousingTier = HousingTier.STARTER
 )
 
 data class LifeEventCard(
@@ -146,11 +162,12 @@ data class PlayerState(
     val skinTone: String = SkinTone.WARM.name,
     val tileIndex: Int = 0,
     val pathChoice: String = PathChoice.UNDECIDED.name,
-    val cash: Int = 25000,
+    val cash: Int = 20000,
     val salary: Int = 0,
     val careerTitle: String = "Unemployed",
     val houseName: String = "",
     val houseValue: Int = 0,
+    val loanDebt: Int = 0,
     val married: Boolean = false,
     val kidsCount: Int = 0,
     val hasPet: Boolean = false,
@@ -172,7 +189,7 @@ data class PlayerState(
         get() = (if (married) 20000 else 0) + (kidsCount * 25000) + (if (hasPet) 10000 else 0)
 
     val totalNetWorth: Int
-        get() = cash + houseValue + familyLifeBonus
+        get() = cash + houseValue + familyLifeBonus - loanDebt
 
     fun toFirestoreMap(): Map<String, Any> = mapOf(
         "id" to id,
@@ -190,6 +207,7 @@ data class PlayerState(
         "careerTitle" to careerTitle,
         "houseName" to houseName,
         "houseValue" to houseValue.toLong(),
+        "loanDebt" to loanDebt.toLong(),
         "married" to married,
         "kidsCount" to kidsCount.toLong(),
         "hasPet" to hasPet,
@@ -211,11 +229,12 @@ data class PlayerState(
                 skinTone = map["skinTone"] as? String ?: SkinTone.WARM.name,
                 tileIndex = (map["tileIndex"] as? Number)?.toInt() ?: 0,
                 pathChoice = map["pathChoice"] as? String ?: PathChoice.UNDECIDED.name,
-                cash = (map["cash"] as? Number)?.toInt() ?: 25000,
+                cash = (map["cash"] as? Number)?.toInt() ?: 20000,
                 salary = (map["salary"] as? Number)?.toInt() ?: 0,
                 careerTitle = map["careerTitle"] as? String ?: "Unemployed",
                 houseName = map["houseName"] as? String ?: "",
                 houseValue = (map["houseValue"] as? Number)?.toInt() ?: 0,
+                loanDebt = (map["loanDebt"] as? Number)?.toInt() ?: 0,
                 married = map["married"] as? Boolean ?: false,
                 kidsCount = (map["kidsCount"] as? Number)?.toInt() ?: 0,
                 hasPet = map["hasPet"] as? Boolean ?: false,
@@ -296,7 +315,9 @@ sealed interface PendingDecision {
     data object ChooseStartPath : PendingDecision
     data class ChooseCareer(val options: List<CareerOption>, val isCollegeDegree: Boolean) : PendingDecision
     data object MarriageStop : PendingDecision
-    data class BuyHouseStop(val options: List<HouseOption>) : PendingDecision
+    data class BuyHouseStop(val options: List<HouseOption>, val tierLabel: String) : PendingDecision
     data object FamilySpinStop : PendingDecision
     data class LifeEventReveal(val card: LifeEventCard) : PendingDecision
+    data class StockInvestChoice(val stakeCost: Int = 20_000) : PendingDecision
+    data class NightSchoolChoice(val tuitionCost: Int = 20_000, val raiseAmount: Int = 20_000) : PendingDecision
 }

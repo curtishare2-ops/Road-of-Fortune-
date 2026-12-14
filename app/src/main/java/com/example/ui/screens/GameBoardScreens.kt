@@ -6,22 +6,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
@@ -39,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.game.RoadOfFortuneBoard
 import com.example.model.CareerOption
 import com.example.model.HouseOption
 import com.example.model.PathChoice
@@ -66,10 +65,12 @@ fun GameBoardScaffold(
     isSpinning: Boolean,
     waitingLabel: String,
     fastBotSpeed: Boolean,
+    fastSpinTurbo: Boolean,
     isMuted: Boolean,
     confettiBurstId: Int,
     onBack: () -> Unit,
     onToggleFastBot: () -> Unit,
+    onToggleTurbo: () -> Unit,
     onToggleMute: () -> Unit,
     onSpinStarted: () -> Unit,
     onSpinResult: (Int) -> Unit,
@@ -78,7 +79,9 @@ fun GameBoardScaffold(
     onMarriageSpinResult: (Int) -> Unit,
     onChooseHouse: (HouseOption?) -> Unit,
     onFamilySpinResult: (Int) -> Unit,
-    onAcknowledgeEvent: () -> Unit
+    onAcknowledgeEvent: () -> Unit,
+    onChooseStockInvest: (Boolean, Int) -> Unit,
+    onChooseNightSchool: (Boolean) -> Unit
 ) {
     BackHandler { onBack() }
 
@@ -86,16 +89,17 @@ fun GameBoardScaffold(
     val activePlayer = players.getOrNull(currentTurnIndex)
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Full-Screen Interactive 2.5D Island Board
+        // Full-Screen Interactive 3D Tabletop World
         GameBoardCanvas(
             players = players,
             activePlayerIndex = currentTurnIndex,
+            fastMode = fastSpinTurbo || fastBotSpeed,
             topHudClearance = 152.dp,
             bottomDockClearance = 154.dp,
             modifier = Modifier.fillMaxSize()
         )
 
-        // Floating Top HUD Cluster (matching Game of Life 2 top-left blue player card + top-right controls & banner!)
+        // Floating Top HUD Cluster
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -140,10 +144,23 @@ fun GameBoardScaffold(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    HexagonalActionBadge(
+                        onClick = onToggleTurbo,
+                        size = 42.dp,
+                        fillColor = if (fastSpinTurbo) Color(0xFFF59E0B) else Color(0xFF1D4ED8),
+                        modifier = Modifier.testTag("hud_turbo_toggle")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = "Toggle Turbo Spin animations",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     HexagonalActionBadge(
                         onClick = onToggleFastBot,
-                        size = 44.dp,
+                        size = 42.dp,
                         fillColor = if (fastBotSpeed) Color(0xFF10B981) else Color(0xFF1D4ED8),
                         modifier = Modifier.testTag("hud_fast_bot_toggle")
                     ) {
@@ -156,7 +173,7 @@ fun GameBoardScaffold(
                     }
                     HexagonalActionBadge(
                         onClick = onToggleMute,
-                        size = 44.dp,
+                        size = 42.dp,
                         fillColor = if (isMuted) Color(0xFF64748B) else Color(0xFF1D4ED8),
                         modifier = Modifier.testTag("hud_mute_toggle")
                     ) {
@@ -164,19 +181,19 @@ fun GameBoardScaffold(
                             imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                             contentDescription = if (isMuted) "Unmute sound" else "Mute sound",
                             tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     HexagonalActionBadge(
                         onClick = { showHistory = true },
-                        size = 44.dp,
+                        size = 42.dp,
                         modifier = Modifier.testTag("hud_history_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.History,
                             contentDescription = "Turn history log",
                             tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -193,7 +210,7 @@ fun GameBoardScaffold(
             )
         }
 
-        // Bottom-Right Floating White + Royal-Blue Spinner Dock (leaves center & left open!)
+        // Bottom-Right Floating White + Royal-Blue Spinner Dock
         Surface(
             shape = RoundedCornerShape(30.dp),
             color = Color.White.copy(alpha = 0.96f),
@@ -216,8 +233,9 @@ fun GameBoardScaffold(
                         color = if (canSpinNow) Color(0xFF1D4ED8) else Color(0xFF475569)
                     )
                     if (activePlayer != null) {
+                        val activeTile = RoadOfFortuneBoard.getTile(activePlayer.tileIndex)
                         Text(
-                            text = if (canSpinNow) "Tap SPIN!" else "Tile ${activePlayer.tileIndex + 1}/64",
+                            text = "${activeTile.stage.label} • ${activePlayer.tileIndex + 1}/490",
                             style = MaterialTheme.typography.labelMedium,
                             color = Color(0xFF64748B)
                         )
@@ -229,7 +247,8 @@ fun GameBoardScaffold(
                     onSpinStarted = onSpinStarted,
                     onSpinResult = onSpinResult,
                     wheelSize = 114.dp,
-                    ctaLabel = "SPIN"
+                    ctaLabel = if (fastSpinTurbo) "TURBO" else "SPIN",
+                    turboMode = fastSpinTurbo
                 )
             }
         }
@@ -238,12 +257,15 @@ fun GameBoardScaffold(
             PendingDecisionDialog(
                 decision = pendingDecision,
                 player = activePlayer,
+                turboMode = fastSpinTurbo,
                 onChooseStartPath = onChooseStartPath,
                 onChooseCareer = onChooseCareer,
                 onMarriageSpinResult = onMarriageSpinResult,
                 onChooseHouse = onChooseHouse,
                 onFamilySpinResult = onFamilySpinResult,
-                onAcknowledgeEvent = onAcknowledgeEvent
+                onAcknowledgeEvent = onAcknowledgeEvent,
+                onChooseStockInvest = onChooseStockInvest,
+                onChooseNightSchool = onChooseNightSchool
             )
         }
 

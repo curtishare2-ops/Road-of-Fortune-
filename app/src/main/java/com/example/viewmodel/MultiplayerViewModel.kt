@@ -52,6 +52,7 @@ data class MultiplayerLocalState(
     val isSpinning: Boolean = false,
     val isMoving: Boolean = false,
     val fastBotSpeed: Boolean = false,
+    val fastSpinTurbo: Boolean = false,
     val isMuted: Boolean = false,
     val confettiBurstId: Int = 0,
     val statsRecordedForRoom: String? = null
@@ -172,6 +173,10 @@ class MultiplayerViewModel(
 
     fun toggleFastBotSpeed() {
         _localState.update { it.copy(fastBotSpeed = !it.fastBotSpeed) }
+    }
+
+    fun toggleTurboSpin() {
+        _localState.update { it.copy(fastSpinTurbo = !it.fastSpinTurbo) }
     }
 
     fun toggleMute() {
@@ -463,6 +468,23 @@ class MultiplayerViewModel(
         finishHumanDecision(room, updated, msg, confetti = decision.card.isGood && decision.card.cashDelta >= 25_000)
     }
 
+    fun resolveStockChoice(room: GameRoom, invest: Boolean, spin: Int) {
+        val active = room.players.getOrNull(room.currentTurnIndex) ?: return
+        if (active.id != currentUserId) return
+        val (updated, msg) = GameEngine.applyStockInvestment(active, invest, spin)
+        val gained = updated.cash >= active.cash
+        SoundEffects.playEventPop(gained)
+        finishHumanDecision(room, updated, msg, confetti = gained && updated.cash - active.cash >= 25_000)
+    }
+
+    fun resolveNightSchool(room: GameRoom, enroll: Boolean) {
+        val active = room.players.getOrNull(room.currentTurnIndex) ?: return
+        if (active.id != currentUserId) return
+        val (updated, msg) = GameEngine.applyNightSchool(active, enroll)
+        if (enroll) SoundEffects.playMilestoneFanfare() else SoundEffects.playButtonClick()
+        finishHumanDecision(room, updated, msg, confetti = enroll)
+    }
+
     private fun finishHumanDecision(room: GameRoom, updated: PlayerState, msg: String, confetti: Boolean) {
         val updatedPlayers = room.players.map { if (it.id == updated.id) updated else it }
         val updatedLogs = (room.logs + msg).takeLast(35)
@@ -523,7 +545,7 @@ class MultiplayerViewModel(
         botDriverJob?.cancel()
         botDriverJob = viewModelScope.launch {
             val fast = _localState.value.fastBotSpeed
-            delay(if (fast) 1100L else 2600L)
+            delay(if (fast) 950L else 2100L)
 
             var workingBot = bot
             if (workingBot.tileIndex == RoadOfFortuneBoard.START_TILE &&
@@ -567,6 +589,18 @@ class MultiplayerViewModel(
                     val (u, m) = GameEngine.applyLifeEvent(finalBot, decision.card)
                     finalBot = u
                     finalMsg = m
+                }
+                is PendingDecision.StockInvestChoice -> {
+                    val invest = GameEngine.chooseBotStockInvest(finalBot)
+                    val (u, m) = GameEngine.applyStockInvestment(finalBot, invest, Random.nextInt(1, 11))
+                    finalBot = u
+                    finalMsg = "${result.logMessage} -> $m"
+                }
+                is PendingDecision.NightSchoolChoice -> {
+                    val enroll = GameEngine.chooseBotNightSchool(finalBot)
+                    val (u, m) = GameEngine.applyNightSchool(finalBot, enroll)
+                    finalBot = u
+                    finalMsg = "${result.logMessage} -> $m"
                 }
                 else -> Unit
             }

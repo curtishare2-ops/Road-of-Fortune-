@@ -36,6 +36,7 @@ data class SoloGameUiState(
     val isMoving: Boolean = false,
     val isBotThinking: Boolean = false,
     val fastBotSpeed: Boolean = false,
+    val fastSpinTurbo: Boolean = false,
     val isMuted: Boolean = false,
     val confettiBurstId: Int = 0,
     val isGameFinished: Boolean = false
@@ -119,6 +120,10 @@ class SoloGameViewModel : ViewModel() {
         _uiState.update { it.copy(fastBotSpeed = !it.fastBotSpeed) }
     }
 
+    fun toggleTurboSpin() {
+        _uiState.update { it.copy(fastSpinTurbo = !it.fastSpinTurbo) }
+    }
+
     fun toggleMute() {
         SoundEffects.isMuted = !SoundEffects.isMuted
         _uiState.update { it.copy(isMuted = SoundEffects.isMuted) }
@@ -148,11 +153,12 @@ class SoloGameViewModel : ViewModel() {
             val result = GameEngine.advancePlayer(active, spin, finishedSoFar)
 
             // Step-by-step animated hop along visited tiles
+            val hopDelay = if (_uiState.value.fastSpinTurbo) 30L else 95L
             for (tileIdx in result.visitedTiles) {
                 val stepped = active.copy(tileIndex = tileIdx)
                 replacePlayer(stepped)
                 SoundEffects.playWheelTick()
-                delay(150L)
+                delay(hopDelay)
             }
 
             if (result.paydaysCollected > 0) {
@@ -221,6 +227,21 @@ class SoloGameViewModel : ViewModel() {
         val (updated, msg) = GameEngine.applyLifeEvent(active, decision.card)
         SoundEffects.playEventPop(decision.card.isGood)
         commitDecisionAndAdvanceTurn(updated, msg, triggerConfetti = decision.card.isGood && decision.card.cashDelta >= 25_000)
+    }
+
+    fun resolveStockChoice(invest: Boolean, spin: Int) {
+        val active = _uiState.value.activePlayer ?: return
+        val (updated, msg) = GameEngine.applyStockInvestment(active, invest, spin)
+        val gained = updated.cash >= active.cash
+        SoundEffects.playEventPop(gained)
+        commitDecisionAndAdvanceTurn(updated, msg, triggerConfetti = gained && updated.cash - active.cash >= 25_000)
+    }
+
+    fun resolveNightSchool(enroll: Boolean) {
+        val active = _uiState.value.activePlayer ?: return
+        val (updated, msg) = GameEngine.applyNightSchool(active, enroll)
+        if (enroll) SoundEffects.playMilestoneFanfare() else SoundEffects.playButtonClick()
+        commitDecisionAndAdvanceTurn(updated, msg, triggerConfetti = enroll)
     }
 
     private fun commitDecisionAndAdvanceTurn(updated: PlayerState, msg: String, triggerConfetti: Boolean) {
@@ -306,8 +327,14 @@ class SoloGameViewModel : ViewModel() {
         botTurnJob = viewModelScope.launch {
             _uiState.update { it.copy(isBotThinking = true) }
             val fast = _uiState.value.fastBotSpeed
-            val thinkDelay = if (fast) 550L else 1400L
-            val resolveDelay = if (fast) 650L else 1800L
+            val turbo = _uiState.value.fastSpinTurbo
+            val thinkDelay = if (fast) 260L else 900L
+            val resolveDelay = if (fast) 340L else 1200L
+            val hopDelay = when {
+                fast -> 24L
+                turbo -> 35L
+                else -> 85L
+            }
             delay(thinkDelay)
 
             var workingBot = bot
@@ -318,7 +345,7 @@ class SoloGameViewModel : ViewModel() {
                 val (updated, pathMsg) = GameEngine.applyStartPathChoice(workingBot, path)
                 workingBot = updated
                 updatePlayerAndBanner(workingBot, pathMsg, clearDecision = false)
-                delay(if (fast) 350L else 850L)
+                delay(if (fast) 180L else 550L)
             }
 
             val spin = Random.nextInt(1, 11)
@@ -329,7 +356,7 @@ class SoloGameViewModel : ViewModel() {
             for (tileIdx in result.visitedTiles) {
                 replacePlayer(workingBot.copy(tileIndex = tileIdx))
                 SoundEffects.playWheelTick()
-                delay(if (fast) 70L else 130L)
+                delay(hopDelay)
             }
 
             if (result.paydaysCollected > 0) {
@@ -374,6 +401,21 @@ class SoloGameViewModel : ViewModel() {
                     finalBot = u
                     finalMsg = m
                     SoundEffects.playEventPop(decision.card.isGood)
+                }
+                is PendingDecision.StockInvestChoice -> {
+                    val invest = GameEngine.chooseBotStockInvest(finalBot)
+                    val mSpin = Random.nextInt(1, 11)
+                    val (u, m) = GameEngine.applyStockInvestment(finalBot, invest, mSpin)
+                    SoundEffects.playEventPop(u.cash >= finalBot.cash)
+                    finalBot = u
+                    finalMsg = "${result.logMessage} -> $m"
+                }
+                is PendingDecision.NightSchoolChoice -> {
+                    val enroll = GameEngine.chooseBotNightSchool(finalBot)
+                    val (u, m) = GameEngine.applyNightSchool(finalBot, enroll)
+                    finalBot = u
+                    finalMsg = "${result.logMessage} -> $m"
+                    if (enroll) SoundEffects.playMilestoneFanfare()
                 }
                 null -> {
                     if (result.retirementBonus > 0) {

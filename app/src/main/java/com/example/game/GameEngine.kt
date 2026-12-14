@@ -14,6 +14,7 @@ data class StepResult(
     val updatedPlayer: PlayerState,
     val visitedTiles: List<Int>,
     val paydaysCollected: Int,
+    val taxPaid: Int,
     val landedTileType: TileType,
     val retirementBonus: Int,
     val pendingDecision: PendingDecision?,
@@ -28,21 +29,34 @@ object GameEngine {
         return if (amount < 0) "-$$formatted" else "$$formatted"
     }
 
+    fun calculateTaxDue(player: PlayerState): Int {
+        val sal = player.salary
+        val isVolatileAthlete = player.careerTitle.contains("Athlete", ignoreCase = true)
+        return when {
+            sal >= 100_000 -> 30_000
+            isVolatileAthlete -> 28_000
+            sal >= 80_000 -> 22_000
+            sal >= 60_000 -> 16_000
+            sal > 0 -> 10_000
+            else -> 5_000
+        }
+    }
+
     fun applyStartPathChoice(player: PlayerState, choice: PathChoice): Pair<PlayerState, String> {
         return if (choice == PathChoice.COLLEGE) {
             val updated = player.copy(
                 pathChoice = PathChoice.COLLEGE.name,
-                cash = player.cash - 20_000,
+                loanDebt = player.loanDebt + RoadOfFortuneBoard.COLLEGE_STUDENT_LOAN,
                 careerTitle = "College Student",
                 salary = 0
             )
-            updated to "${player.name} chose College (-$20,000 tuition) for higher degree salaries!"
+            updated to "${player.name} chose College (+${formatMoney(RoadOfFortuneBoard.COLLEGE_STUDENT_LOAN)} student loan) for high-salary degrees!"
         } else {
             val updated = player.copy(
                 pathChoice = PathChoice.CAREER.name,
                 careerTitle = "Job Seeker"
             )
-            updated to "${player.name} chose the Career Fast-Track!"
+            updated to "${player.name} chose the Career Fast-Track (no student loan)!"
         }
     }
 
@@ -57,6 +71,7 @@ object GameEngine {
                 updatedPlayer = player,
                 visitedTiles = emptyList(),
                 paydaysCollected = 0,
+                taxPaid = 0,
                 landedTileType = TileType.RETIREMENT,
                 retirementBonus = 0,
                 pendingDecision = null,
@@ -68,6 +83,7 @@ object GameEngine {
         var currentIdx = player.tileIndex
         val visited = mutableListOf<Int>()
         var paydays = 0
+        var taxPaid = 0
         var stoppedEarly = false
 
         for (step in 1..spin) {
@@ -77,6 +93,7 @@ object GameEngine {
             visited += currentIdx
             val tile = RoadOfFortuneBoard.getTile(currentIdx)
 
+            // Collect exact career salary every time passing OR landing on Green Payday
             if (tile.type == TileType.PAYDAY && current.salary > 0) {
                 paydays += 1
                 current = current.copy(cash = current.cash + current.salary)
@@ -107,7 +124,11 @@ object GameEngine {
                 val pool = if (isDegree) RoadOfFortuneBoard.collegeCareers else RoadOfFortuneBoard.tradeCareers
                 val options = pool.shuffled(random).take(3)
                 pendingDecision = PendingDecision.ChooseCareer(options, isDegree)
-                bannerParts += if (isDegree) "graduated & picks a degree career!" else "picks a career!"
+                bannerParts += if (currentIdx == RoadOfFortuneBoard.COLLEGE_END_TILE) {
+                    "graduated & picks a degree career!"
+                } else {
+                    "picks a career!"
+                }
             }
 
             TileType.STOP_MARRIAGE -> {
@@ -116,8 +137,10 @@ object GameEngine {
             }
 
             TileType.STOP_HOUSE -> {
-                pendingDecision = PendingDecision.BuyHouseStop(RoadOfFortuneBoard.houseOptions)
-                bannerParts += "arrived at Dream Real Estate!"
+                val options = RoadOfFortuneBoard.housesForTile(currentIdx)
+                val tierLabel = RoadOfFortuneBoard.housingTierLabel(currentIdx)
+                pendingDecision = PendingDecision.BuyHouseStop(options, tierLabel)
+                bannerParts += "arrived at ${landedTile.title}!"
             }
 
             TileType.STOP_FAMILY -> {
@@ -128,10 +151,10 @@ object GameEngine {
             TileType.RETIREMENT -> {
                 val order = finishedCountSoFar + 1
                 retirementBonus = when (order) {
-                    1 -> 100_000
-                    2 -> 60_000
-                    3 -> 35_000
-                    else -> 20_000
+                    1 -> 80_000
+                    2 -> 50_000
+                    3 -> 30_000
+                    else -> 15_000
                 }
                 current = current.copy(
                     finished = true,
@@ -139,6 +162,23 @@ object GameEngine {
                     cash = current.cash + retirementBonus
                 )
                 bannerParts += "retired #${order} (+${formatMoney(retirementBonus)})!"
+            }
+
+            TileType.TAXES_DUE -> {
+                val tax = calculateTaxDue(current)
+                taxPaid = tax
+                current = current.copy(cash = current.cash - tax)
+                bannerParts += "paid ${formatMoney(tax)} in Taxes Due"
+            }
+
+            TileType.STOCK_INVEST -> {
+                pendingDecision = PendingDecision.StockInvestChoice(stakeCost = 20_000)
+                bannerParts += "reached Market Exchange!"
+            }
+
+            TileType.NIGHT_SCHOOL -> {
+                pendingDecision = PendingDecision.NightSchoolChoice(tuitionCost = 20_000, raiseAmount = 20_000)
+                bannerParts += "can enroll in Night School!"
             }
 
             TileType.LIFE_EVENT -> {
@@ -149,10 +189,9 @@ object GameEngine {
 
             TileType.PAYDAY -> {
                 if (current.salary == 0) {
-                    // College / pre-career bonus stipend
-                    val stipend = 15_000
+                    val stipend = 10_000
                     current = current.copy(cash = current.cash + stipend)
-                    bannerParts += "earned $15,000 stipend"
+                    bannerParts += "earned $10,000 campus grant"
                 }
             }
 
@@ -167,6 +206,7 @@ object GameEngine {
             updatedPlayer = current,
             visitedTiles = visited,
             paydaysCollected = paydays,
+            taxPaid = taxPaid,
             landedTileType = landedTile.type,
             retirementBonus = retirementBonus,
             pendingDecision = pendingDecision,
@@ -196,32 +236,53 @@ object GameEngine {
     }
 
     fun applyHousePurchase(player: PlayerState, house: HouseOption?): Pair<PlayerState, String> {
-        return if (house == null) {
-            val updated = player.copy(houseName = "Cozy Rental", houseValue = 0)
-            updated to "${player.name} decided to keep renting and save cash."
-        } else {
-            val updated = player.copy(
-                cash = player.cash - house.cost,
-                houseName = house.name,
-                houseValue = house.resaleValue
-            )
-            updated to "${player.name} bought ${house.name} for ${formatMoney(house.cost)}!"
+        if (house == null) {
+            val label = player.houseName.ifBlank { "Cozy Rental" }
+            val updated = player.copy(houseName = label)
+            return updated to "${player.name} kept ${label.lowercase()} and saved cash."
         }
+
+        // Trade in previous home equity if upgrading
+        val tradeIn = player.houseValue
+        var newCash = player.cash + tradeIn - house.cost
+        var newLoanDebt = player.loanDebt
+        var bankLoansTaken = 0
+
+        if (newCash < 0) {
+            val shortfall = -newCash
+            val loanIncrement = RoadOfFortuneBoard.BANK_LOAN_INCREMENT
+            bankLoansTaken = (shortfall + loanIncrement - 1) / loanIncrement
+            val borrowed = bankLoansTaken * loanIncrement
+            newCash += borrowed
+            newLoanDebt += borrowed
+        }
+
+        val updated = player.copy(
+            cash = newCash,
+            houseName = house.name,
+            houseValue = house.resaleValue,
+            loanDebt = newLoanDebt
+        )
+        val loanNote = if (bankLoansTaken > 0) {
+            " (took ${formatMoney(bankLoansTaken * RoadOfFortuneBoard.BANK_LOAN_INCREMENT)} mortgage)"
+        } else ""
+        val tradeNote = if (tradeIn > 0) " after trading in previous home" else ""
+        return updated to "${player.name} bought ${house.name} for ${formatMoney(house.cost)}$tradeNote$loanNote!"
     }
 
     fun applyFamilySpin(player: PlayerState, spin: Int): Pair<PlayerState, String> {
         return when {
             spin <= 3 -> {
                 val updated = player.copy(hasPet = true)
-                updated to "${player.name} spun $spin and adopted an adorable Golden Pup!"
+                updated to "${player.name} spun $spin and adopted a Golden Pup!"
             }
             spin <= 7 -> {
                 val updated = player.copy(kidsCount = player.kidsCount + 1)
-                updated to "${player.name} spun $spin and welcomed a baby into the backseat!"
+                updated to "${player.name} spun $spin and welcomed a child peg!"
             }
             else -> {
                 val updated = player.copy(kidsCount = player.kidsCount + 2)
-                updated to "${player.name} spun $spin — TWINS! Two new pegs in the backseat!"
+                updated to "${player.name} spun $spin — TWINS! Two new child pegs!"
             }
         }
     }
@@ -230,6 +291,45 @@ object GameEngine {
         val updated = player.copy(cash = player.cash + card.cashDelta)
         val verb = if (card.isGood) "collected ${formatMoney(card.cashDelta)}" else "paid ${formatMoney(-card.cashDelta)}"
         return updated to "${player.name}: ${card.title} ($verb)"
+    }
+
+    fun applyStockInvestment(player: PlayerState, invest: Boolean, spin: Int): Pair<PlayerState, String> {
+        if (!invest) {
+            val updated = player.copy(cash = player.cash + 10_000)
+            return updated to "${player.name} collected a safe $10,000 bond dividend."
+        }
+        val stake = 20_000
+        val payout = when {
+            spin >= 8 -> 55_000
+            spin >= 4 -> 30_000
+            else -> 10_000
+        }
+        val net = payout - stake
+        val updated = player.copy(cash = player.cash + net)
+        val summary = if (net >= 0) "+${formatMoney(net)} profit" else "${formatMoney(net)} dip"
+        return updated to "${player.name} invested $20,000, spun $spin ($summary)!"
+    }
+
+    fun applyNightSchool(player: PlayerState, enroll: Boolean): Pair<PlayerState, String> {
+        if (!enroll) {
+            return player to "${player.name} skipped Night School to keep cash."
+        }
+        val tuition = 20_000
+        val raise = 20_000
+        var newCash = player.cash - tuition
+        var newDebt = player.loanDebt
+        if (newCash < 0) {
+            newCash += RoadOfFortuneBoard.BANK_LOAN_INCREMENT
+            newDebt += RoadOfFortuneBoard.BANK_LOAN_INCREMENT
+        }
+        val newSalary = (player.salary + raise).coerceAtMost(140_000)
+        val updated = player.copy(
+            cash = newCash,
+            loanDebt = newDebt,
+            salary = newSalary,
+            pathChoice = PathChoice.COLLEGE.name
+        )
+        return updated to "${player.name} completed Night School (-$20,000) for a +$20,000 raise (${formatMoney(newSalary)}/payday)!"
     }
 
     // --- Bot Decision Helpers ---
@@ -246,9 +346,10 @@ object GameEngine {
     fun chooseBotCareer(personality: BotPersonality, options: List<CareerOption>): CareerOption {
         return when (personality) {
             BotPersonality.CAREER_CLIMBER -> options.maxByOrNull { it.salary } ?: options.first()
-            BotPersonality.RISK_TAKER -> options.firstOrNull { it.title.contains("Racer") || it.title.contains("AI") }
+            BotPersonality.RISK_TAKER -> options.firstOrNull { it.title.contains("Athlete") || it.title.contains("Doctor") }
                 ?: options.maxByOrNull { it.salary } ?: options.first()
-            BotPersonality.SAFE_SAVER -> options.sortedByDescending { it.salary }.first()
+            BotPersonality.SAFE_SAVER -> options.firstOrNull { !it.highTaxVolatility }
+                ?: options.maxByOrNull { it.salary } ?: options.first()
             BotPersonality.NONE -> options.first()
         }
     }
@@ -257,31 +358,37 @@ object GameEngine {
         player: PlayerState,
         options: List<HouseOption>
     ): HouseOption? {
-        val cash = player.cash
+        val buyingPower = player.cash + player.houseValue
+        val affordable = options.filter { it.cost <= buyingPower + 100_000 }
         return when (player.personalityEnum) {
             BotPersonality.RISK_TAKER -> {
-                when {
-                    cash >= 220_000 -> options.last() // Luxury Villa even on tight margin
-                    cash >= 110_000 -> options[1]
-                    else -> options.first()
-                }
+                options.lastOrNull { it.cost <= buyingPower + 120_000 } ?: options.first()
             }
             BotPersonality.SAFE_SAVER -> {
-                when {
-                    cash >= 390_000 -> options.last()
-                    cash >= 230_000 -> options[1]
-                    cash >= 120_000 -> options.first()
-                    else -> null // Keeps cash buffer!
-                }
+                options.lastOrNull { it.cost <= buyingPower - 20_000 }
             }
             BotPersonality.CAREER_CLIMBER -> {
-                when {
-                    cash >= 310_000 -> options.last()
-                    cash >= 165_000 -> options[1]
-                    else -> options.first()
-                }
+                affordable.getOrNull((affordable.size - 1).coerceAtMost(1)) ?: options.firstOrNull()
             }
             BotPersonality.NONE -> options.firstOrNull()
+        }
+    }
+
+    fun chooseBotStockInvest(player: PlayerState): Boolean {
+        return when (player.personalityEnum) {
+            BotPersonality.RISK_TAKER -> true
+            BotPersonality.CAREER_CLIMBER -> player.cash >= 35_000
+            BotPersonality.SAFE_SAVER -> false
+            BotPersonality.NONE -> false
+        }
+    }
+
+    fun chooseBotNightSchool(player: PlayerState): Boolean {
+        return when (player.personalityEnum) {
+            BotPersonality.CAREER_CLIMBER -> true
+            BotPersonality.RISK_TAKER -> player.cash >= 20_000
+            BotPersonality.SAFE_SAVER -> player.cash >= 45_000
+            BotPersonality.NONE -> false
         }
     }
 

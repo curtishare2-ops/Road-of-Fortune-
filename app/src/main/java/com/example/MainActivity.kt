@@ -184,10 +184,12 @@ fun RoadOfFortuneApp() {
                     isSpinning = soloState.isSpinning,
                     waitingLabel = if (soloState.isBotThinking) "${active?.name ?: "Bot"} Thinking..." else "Moving...",
                     fastBotSpeed = soloState.fastBotSpeed,
+                    fastSpinTurbo = soloState.fastSpinTurbo,
                     isMuted = soloState.isMuted,
                     confettiBurstId = soloState.confettiBurstId,
                     onBack = { currentScreen = AppScreen.HOME },
                     onToggleFastBot = { soloViewModel.toggleFastBotSpeed() },
+                    onToggleTurbo = { soloViewModel.toggleTurboSpin() },
                     onToggleMute = { soloViewModel.toggleMute() },
                     onSpinStarted = { soloViewModel.onSpinStarted() },
                     onSpinResult = { spin -> soloViewModel.onSpinResult(spin) },
@@ -196,7 +198,9 @@ fun RoadOfFortuneApp() {
                     onMarriageSpinResult = { gift -> soloViewModel.resolveMarriageSpin(gift) },
                     onChooseHouse = { house -> soloViewModel.resolveHousePurchase(house) },
                     onFamilySpinResult = { spin -> soloViewModel.resolveFamilySpin(spin) },
-                    onAcknowledgeEvent = { soloViewModel.resolveLifeEvent() }
+                    onAcknowledgeEvent = { soloViewModel.resolveLifeEvent() },
+                    onChooseStockInvest = { invest, spin -> soloViewModel.resolveStockChoice(invest, spin) },
+                    onChooseNightSchool = { enroll -> soloViewModel.resolveNightSchool(enroll) }
                 )
             }
         }
@@ -280,10 +284,12 @@ private fun MultiplayerCoordinator(
                     "Waiting for ${activePlayer?.name ?: "Player"}"
                 },
                 fastBotSpeed = localState.fastBotSpeed,
+                fastSpinTurbo = localState.fastSpinTurbo,
                 isMuted = localState.isMuted,
                 confettiBurstId = localState.confettiBurstId,
                 onBack = { viewModel.leaveCurrentRoom(null) },
                 onToggleFastBot = { viewModel.toggleFastBotSpeed() },
+                onToggleTurbo = { viewModel.toggleTurboSpin() },
                 onToggleMute = { viewModel.toggleMute() },
                 onSpinStarted = { viewModel.onSpinStarted() },
                 onSpinResult = { spin -> viewModel.onSpinResult(activeRoom, spin) },
@@ -292,7 +298,9 @@ private fun MultiplayerCoordinator(
                 onMarriageSpinResult = { gift -> viewModel.resolveMarriageSpin(activeRoom, gift) },
                 onChooseHouse = { house -> viewModel.resolveHousePurchase(activeRoom, house) },
                 onFamilySpinResult = { spin -> viewModel.resolveFamilySpin(activeRoom, spin) },
-                onAcknowledgeEvent = { viewModel.resolveLifeEvent(activeRoom) }
+                onAcknowledgeEvent = { viewModel.resolveLifeEvent(activeRoom) },
+                onChooseStockInvest = { invest, spin -> viewModel.resolveStockChoice(activeRoom, invest, spin) },
+                onChooseNightSchool = { enroll -> viewModel.resolveNightSchool(activeRoom, enroll) }
             )
         }
         else -> {

@@ -1,0 +1,422 @@
+package com.example.ui.threed
+
+import android.graphics.Paint
+import android.graphics.Path
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+data class Vec3(val x: Float, val y: Float, val z: Float) {
+    operator fun plus(o: Vec3) = Vec3(x + o.x, y + o.y, z + o.z)
+    operator fun minus(o: Vec3) = Vec3(x - o.x, y - o.y, z - o.z)
+    operator fun times(s: Float) = Vec3(x * s, y * s, z * s)
+    fun dot(o: Vec3): Float = x * o.x + y * o.y + z * o.z
+    fun cross(o: Vec3): Vec3 = Vec3(
+        y * o.z - z * o.y,
+        z * o.x - x * o.z,
+        x * o.y - y * o.x
+    )
+    fun length(): Float = sqrt(x * x + y * y + z * z)
+    fun normalized(): Vec3 {
+        val len = length()
+        return if (len > 1e-5f) Vec3(x / len, y / len, z / len) else Vec3(0f, 1f, 0f)
+    }
+}
+
+val SUN_LIGHT_DIR = Vec3(0.44f, 0.84f, 0.32f).normalized()
+val WORLD_UP = Vec3(0f, 1f, 0f)
+
+class Camera3D(
+    val target: Vec3,
+    yawDeg: Float,
+    pitchDeg: Float,
+    val distance: Float,
+    val focalLength: Float
+) {
+    val forward: Vec3
+    val right: Vec3
+    val up: Vec3
+    val eye: Vec3
+
+    init {
+        val yaw = Math.toRadians(yawDeg.toDouble()).toFloat()
+        val pitch = Math.toRadians(pitchDeg.toDouble()).toFloat()
+        forward = Vec3(
+            cos(pitch) * sin(yaw),
+            -sin(pitch),
+            cos(pitch) * cos(yaw)
+        ).normalized()
+        right = WORLD_UP.cross(forward).normalized()
+        up = forward.cross(right).normalized()
+        eye = target - forward * distance
+    }
+
+    fun projectInto(
+        p: Vec3,
+        halfW: Float,
+        halfH: Float,
+        out: FloatArray
+    ): Boolean {
+        val rx = p.x - eye.x
+        val ry = p.y - eye.y
+        val rz = p.z - eye.z
+        val cz = rx * forward.x + ry * forward.y + rz * forward.z
+        if (cz <= 35f) return false
+        val cx = rx * right.x + ry * right.y + rz * right.z
+        val cy = rx * up.x + ry * up.y + rz * up.z
+        val scale = focalLength / cz
+        out[0] = halfW + cx * scale
+        out[1] = halfH - cy * scale
+        out[2] = cz
+        out[3] = scale
+        return true
+    }
+
+    fun isVisible(worldX: Float, worldZ: Float, margin: Float = 260f): Boolean {
+        val dx = worldX - target.x
+        val dz = worldZ - target.z
+        val maxR = distance * 1.15f + margin
+        return dx * dx + dz * dz <= maxR * maxR
+    }
+}
+
+class Poly3D(
+    val x0: Float, val y0: Float,
+    val x1: Float, val y1: Float,
+    val x2: Float, val y2: Float,
+    val x3: Float, val y3: Float,
+    val isQuad: Boolean,
+    val depth: Float,
+    val fillArgb: Int,
+    val strokeArgb: Int,
+    val strokeWidth: Float,
+    val label: String? = null,
+    val labelArgb: Int = 0,
+    val labelSize: Float = 0f,
+    val labelX: Float = 0f,
+    val labelY: Float = 0f
+)
+
+class Scene3DCollector(
+    val camera: Camera3D,
+    val halfW: Float,
+    val halfH: Float
+) {
+    val polys = ArrayList<Poly3D>(2200)
+
+    private val p0 = FloatArray(4)
+    private val p1 = FloatArray(4)
+    private val p2 = FloatArray(4)
+    private val p3 = FloatArray(4)
+
+    fun shade(base: Color, normal: Vec3, ambient: Float = 0.56f): Int {
+        val ndotl = max(0f, normal.dot(SUN_LIGHT_DIR))
+        val factor = (ambient + (1f - ambient) * ndotl).coerceIn(0.42f, 1.06f)
+        val r = (base.red * factor).coerceIn(0f, 1f)
+        val g = (base.green * factor).coerceIn(0f, 1f)
+        val b = (base.blue * factor * (if (ndotl < 0.2f) 1.04f else 1f)).coerceIn(0f, 1f)
+        return Color(r, g, b, base.alpha).toArgb()
+    }
+
+    fun emitTri(
+        a: Vec3,
+        b: Vec3,
+        c: Vec3,
+        fillArgb: Int,
+        strokeArgb: Int = 0,
+        strokeWidth: Float = 0f,
+        depthBias: Float = 0f,
+        cullBackface: Boolean = false
+    ) {
+        if (cullBackface) {
+            val n = (b - a).cross(c - a)
+            val center = Vec3((a.x + b.x + c.x) / 3f, (a.y + b.y + c.y) / 3f, (a.z + b.z + c.z) / 3f)
+            if (n.dot(camera.eye - center) <= 0f) return
+        }
+        if (!camera.projectInto(a, halfW, halfH, p0)) return
+        if (!camera.projectInto(b, halfW, halfH, p1)) return
+        if (!camera.projectInto(c, halfW, halfH, p2)) return
+
+        val minX = min(p0[0], min(p1[0], p2[0]))
+        val maxX = max(p0[0], max(p1[0], p2[0]))
+        val minY = min(p0[1], min(p1[1], p2[1]))
+        val maxY = max(p0[1], max(p1[1], p2[1]))
+        if (maxX < -60f || minX > halfW * 2f + 60f || maxY < -60f || minY > halfH * 2f + 60f) return
+
+        val avgDepth = (p0[2] + p1[2] + p2[2]) / 3f + depthBias
+        polys += Poly3D(
+            p0[0], p0[1], p1[0], p1[1], p2[0], p2[1], 0f, 0f,
+            isQuad = false,
+            depth = avgDepth,
+            fillArgb = fillArgb,
+            strokeArgb = strokeArgb,
+            strokeWidth = strokeWidth
+        )
+    }
+
+    fun emitQuad(
+        a: Vec3,
+        b: Vec3,
+        c: Vec3,
+        d: Vec3,
+        fillArgb: Int,
+        strokeArgb: Int = 0,
+        strokeWidth: Float = 0f,
+        depthBias: Float = 0f,
+        label: String? = null,
+        labelArgb: Int = android.graphics.Color.WHITE,
+        labelWorldScale: Float = 12f
+    ) {
+        if (!camera.projectInto(a, halfW, halfH, p0)) return
+        if (!camera.projectInto(b, halfW, halfH, p1)) return
+        if (!camera.projectInto(c, halfW, halfH, p2)) return
+        if (!camera.projectInto(d, halfW, halfH, p3)) return
+
+        val minX = min(min(p0[0], p1[0]), min(p2[0], p3[0]))
+        val maxX = max(max(p0[0], p1[0]), max(p2[0], p3[0]))
+        val minY = min(min(p0[1], p1[1]), min(p2[1], p3[1]))
+        val maxY = max(max(p0[1], p1[1]), max(p2[1], p3[1]))
+        if (maxX < -80f || minX > halfW * 2f + 80f || maxY < -80f || minY > halfH * 2f + 80f) return
+
+        val avgDepth = (p0[2] + p1[2] + p2[2] + p3[2]) * 0.25f + depthBias
+        val avgPersp = (p0[3] + p1[3] + p2[3] + p3[3]) * 0.25f
+        val lx = (p0[0] + p1[0] + p2[0] + p3[0]) * 0.25f
+        val ly = (p0[1] + p1[1] + p2[1] + p3[1]) * 0.25f
+
+        polys += Poly3D(
+            p0[0], p0[1], p1[0], p1[1], p2[0], p2[1], p3[0], p3[1],
+            isQuad = true,
+            depth = avgDepth,
+            fillArgb = fillArgb,
+            strokeArgb = strokeArgb,
+            strokeWidth = strokeWidth,
+            label = label,
+            labelArgb = labelArgb,
+            labelSize = (labelWorldScale * avgPersp).coerceIn(6f, 34f),
+            labelX = lx,
+            labelY = ly
+        )
+    }
+
+    fun emitBox3D(
+        center: Vec3,
+        sizeX: Float,
+        sizeY: Float,
+        sizeZ: Float,
+        yawRad: Float,
+        baseColor: Color,
+        topColor: Color = baseColor,
+        strokeColor: Color? = null,
+        strokeWidth: Float = 1.2f,
+        depthBias: Float = 0f,
+        topLabel: String? = null,
+        topLabelArgb: Int = android.graphics.Color.WHITE,
+        topLabelSize: Float = 11f
+    ) {
+        val hx = sizeX * 0.5f
+        val hy = sizeY * 0.5f
+        val hz = sizeZ * 0.5f
+        val cosY = cos(yawRad)
+        val sinY = sin(yawRad)
+
+        fun pt(lx: Float, ly: Float, lz: Float): Vec3 = Vec3(
+            center.x + lx * cosY + lz * sinY,
+            center.y + ly,
+            center.z - lx * sinY + lz * cosY
+        )
+
+        val tfl = pt(-hx, hy, hz)
+        val tfr = pt(hx, hy, hz)
+        val tbr = pt(hx, hy, -hz)
+        val tbl = pt(-hx, hy, -hz)
+
+        val bfl = pt(-hx, -hy, hz)
+        val bfr = pt(hx, -hy, hz)
+        val bbr = pt(hx, -hy, -hz)
+        val bbl = pt(-hx, -hy, -hz)
+
+        val sArgb = strokeColor?.toArgb() ?: 0
+
+        // Top face (always visible when camera above top)
+        if (camera.eye.y >= center.y + hy * 0.3f) {
+            emitQuad(
+                tfl, tfr, tbr, tbl,
+                fillArgb = shade(topColor, WORLD_UP, ambient = 0.65f),
+                strokeArgb = sArgb,
+                strokeWidth = strokeWidth,
+                depthBias = depthBias,
+                label = topLabel,
+                labelArgb = topLabelArgb,
+                labelWorldScale = topLabelSize
+            )
+        }
+
+        // Front (+Z local), Back (-Z local), Right (+X local), Left (-X local) with backface culling
+        val frontNormal = Vec3(sinY, 0f, cosY)
+        val rightNormal = Vec3(cosY, 0f, -sinY)
+
+        if (frontNormal.dot(camera.eye - center) > 0f) {
+            emitQuad(tfl, tfr, bfr, bfl, shade(baseColor, frontNormal), sArgb, strokeWidth, depthBias)
+        } else {
+            val backNormal = Vec3(-sinY, 0f, -cosY)
+            emitQuad(tbr, tbl, bbl, bbr, shade(baseColor, backNormal), sArgb, strokeWidth, depthBias)
+        }
+
+        if (rightNormal.dot(camera.eye - center) > 0f) {
+            emitQuad(tfr, tbr, bbr, bfr, shade(baseColor, rightNormal), sArgb, strokeWidth, depthBias)
+        } else {
+            val leftNormal = Vec3(-cosY, 0f, sinY)
+            emitQuad(tbl, tfl, bfl, bbl, shade(baseColor, leftNormal), sArgb, strokeWidth, depthBias)
+        }
+    }
+
+    fun emitPyramidRoof3D(
+        baseCenter: Vec3,
+        sizeX: Float,
+        height: Float,
+        sizeZ: Float,
+        yawRad: Float,
+        roofColor: Color,
+        strokeColor: Color? = Color.White.copy(alpha = 0.45f)
+    ) {
+        val hx = sizeX * 0.5f
+        val hz = sizeZ * 0.5f
+        val cosY = cos(yawRad)
+        val sinY = sin(yawRad)
+
+        fun pt(lx: Float, ly: Float, lz: Float) = Vec3(
+            baseCenter.x + lx * cosY + lz * sinY,
+            baseCenter.y + ly,
+            baseCenter.z - lx * sinY + lz * cosY
+        )
+
+        val apex = pt(0f, height, 0f)
+        val fl = pt(-hx, 0f, hz)
+        val fr = pt(hx, 0f, hz)
+        val br = pt(hx, 0f, -hz)
+        val bl = pt(-hx, 0f, -hz)
+        val sArgb = strokeColor?.toArgb() ?: 0
+
+        val faces = listOf(
+            Triple(fl, fr, apex) to Vec3(sinY, 0.7f, cosY).normalized(),
+            Triple(fr, br, apex) to Vec3(cosY, 0.7f, -sinY).normalized(),
+            Triple(br, bl, apex) to Vec3(-sinY, 0.7f, -cosY).normalized(),
+            Triple(bl, fl, apex) to Vec3(-cosY, 0.7f, sinY).normalized()
+        )
+        faces.forEach { (pts, n) ->
+            val mid = Vec3((pts.first.x + pts.second.x + apex.x) / 3f, (pts.first.y + pts.second.y + apex.y) / 3f, (pts.first.z + pts.second.z + apex.z) / 3f)
+            if (n.dot(camera.eye - mid) > -0.1f) {
+                emitTri(pts.first, pts.second, pts.third, shade(roofColor, n), sArgb, 1.0f)
+            }
+        }
+    }
+
+    fun emitOctagonPrism3D(
+        center: Vec3,
+        radius: Float,
+        height: Float,
+        topColor: Color,
+        sideColor: Color,
+        rimColor: Color = Color.White,
+        topLabel: String? = null,
+        subLabel: String? = null
+    ) {
+        val topY = center.y + height * 0.5f
+        val botY = center.y - height * 0.5f
+        val topPts = Array(8) { i ->
+            val a = Math.toRadians(22.5 + i * 45.0)
+            Vec3(center.x + (radius * cos(a)).toFloat(), topY, center.z + (radius * sin(a)).toFloat())
+        }
+        val botPts = Array(8) { i ->
+            val a = Math.toRadians(22.5 + i * 45.0)
+            Vec3(center.x + (radius * cos(a)).toFloat(), botY, center.z + (radius * sin(a)).toFloat())
+        }
+
+        // Sides
+        val sideStroke = Color(0x400F172A).toArgb()
+        for (i in 0 until 8) {
+            val next = (i + 1) % 8
+            val mid = Vec3(
+                (topPts[i].x + topPts[next].x) * 0.5f,
+                center.y,
+                (topPts[i].z + topPts[next].z) * 0.5f
+            )
+            val normal = Vec3(mid.x - center.x, 0f, mid.z - center.z).normalized()
+            if (normal.dot(camera.eye - mid) > 0f) {
+                emitQuad(topPts[i], topPts[next], botPts[next], botPts[i], shade(sideColor, normal), sideStroke, 1f)
+            }
+        }
+
+        // Top polygon decomposed into triangles + label at center
+        val rimArgb = rimColor.toArgb()
+        val topArgb = shade(topColor, WORLD_UP, 0.68f)
+        for (i in 0 until 8) {
+            val next = (i + 1) % 8
+            emitTri(Vec3(center.x, topY, center.z), topPts[i], topPts[next], topArgb, rimArgb, 1.6f)
+        }
+        if (topLabel != null) {
+            val labelText = if (subLabel != null) "$topLabel" else topLabel
+            emitQuad(
+                Vec3(center.x - 10f, topY + 0.5f, center.z + 10f),
+                Vec3(center.x + 10f, topY + 0.5f, center.z + 10f),
+                Vec3(center.x + 10f, topY + 0.5f, center.z - 10f),
+                Vec3(center.x - 10f, topY + 0.5f, center.z - 10f),
+                fillArgb = 0,
+                depthBias = -2f,
+                label = labelText,
+                labelArgb = android.graphics.Color.WHITE,
+                labelWorldScale = 12f
+            )
+        }
+    }
+
+    fun emitShadow3D(x: Float, y: Float, z: Float, rx: Float, rz: Float, alpha: Float = 0.24f) {
+        val c = Color(0f, 0f, 0f, alpha).toArgb()
+        val a = Vec3(x - rx * 0.7f, y, z + rz * 0.7f)
+        val b = Vec3(x + rx * 0.9f, y, z + rz * 0.7f)
+        val cc = Vec3(x + rx * 0.9f, y, z - rz * 0.7f)
+        val d = Vec3(x - rx * 0.7f, y, z - rz * 0.7f)
+        emitQuad(a, b, cc, d, fillArgb = c, depthBias = 3f)
+    }
+
+    fun flushToCanvas(
+        canvas: android.graphics.Canvas,
+        fillPaint: Paint,
+        strokePaint: Paint,
+        textPaint: Paint
+    ) {
+        polys.sortWith { a, b -> b.depth.compareTo(a.depth) }
+        val path = Path()
+        for (i in 0 until polys.size) {
+            val p = polys[i]
+            if (p.fillArgb != 0 || p.strokeArgb != 0) {
+                path.rewind()
+                path.moveTo(p.x0, p.y0)
+                path.lineTo(p.x1, p.y1)
+                path.lineTo(p.x2, p.y2)
+                if (p.isQuad) {
+                    path.lineTo(p.x3, p.y3)
+                }
+                path.close()
+                if (p.fillArgb != 0) {
+                    fillPaint.color = p.fillArgb
+                    canvas.drawPath(path, fillPaint)
+                }
+                if (p.strokeArgb != 0 && p.strokeWidth > 0f) {
+                    strokePaint.color = p.strokeArgb
+                    strokePaint.strokeWidth = p.strokeWidth
+                    canvas.drawPath(path, strokePaint)
+                }
+            }
+            if (p.label != null && p.labelSize >= 7f) {
+                textPaint.color = p.labelArgb
+                textPaint.textSize = p.labelSize
+                canvas.drawText(p.label, p.labelX, p.labelY + p.labelSize * 0.34f, textPaint)
+            }
+        }
+    }
+}
