@@ -1,0 +1,184 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidUserStats(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 50 &&
+             data.gamesPlayed is int &&
+             data.gamesPlayed >= 0 &&
+             data.gamesPlayed <= 1000000 &&
+             data.wins is int &&
+             data.wins >= 0 &&
+             data.wins <= 1000000 &&
+             data.highestNetWorth is int &&
+             data.highestNetWorth >= -10000000 &&
+             data.highestNetWorth <= 1000000000 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidGameRoom(data) {
+      return isValidRoomCode(data.roomCode) &&
+             data.hostId is string &&
+             data.hostId.size() >= 1 &&
+             data.hostId.size() <= 128 &&
+             data.status in ['WAITING', 'PLAYING', 'FINISHED'] &&
+             data.memberUids is list &&
+             data.memberUids.size() >= 1 &&
+             data.memberUids.size() <= 4 &&
+             data.memberUids[0] is string &&
+             data.players is list &&
+             data.players.size() >= 1 &&
+             data.players.size() <= 4 &&
+             data.players[0] is map &&
+             data.currentTurnIndex is int &&
+             data.currentTurnIndex >= 0 &&
+             data.currentTurnIndex < 4 &&
+             data.turnNumber is int &&
+             data.turnNumber >= 0 &&
+             data.turnNumber <= 10000 &&
+             data.lastSpin is int &&
+             data.lastSpin >= 0 &&
+             data.lastSpin <= 10 &&
+             data.lastActionBanner is string &&
+             data.lastActionBanner.size() <= 240 &&
+             data.logs is list &&
+             data.logs.size() <= 40 &&
+             (data.logs.size() == 0 || data.logs[0] is string) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    // Per-user career stats (strictly owner-isolated)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'gamesPlayed', 'wins', 'highestNetWorth', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'gamesPlayed', 'wins', 'highestNetWorth', 'createdAt', 'updatedAt']) &&
+                       isValidUserStats(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserStats(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gamesPlayed', 'wins', 'highestNetWorth', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Multiplayer game rooms keyed by 6-character room code
+    match /rooms/{roomCode} {
+      // Allow get for room members OR for signed-in players joining a WAITING lobby by exact roomCode
+      allow get: if isSignedIn() &&
+                    isValidRoomCode(roomCode) &&
+                    (request.auth.uid in existing().memberUids || existing().status == 'WAITING');
+
+      // Allow list ONLY for rooms the signed-in user belongs to
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidRoomCode(roomCode) &&
+                       isValidGameRoom(incoming()) &&
+                       incoming().roomCode == roomCode &&
+                       incoming().hostId == request.auth.uid &&
+                       incoming().status == 'WAITING' &&
+                       incoming().memberUids.size() == 1 &&
+                       incoming().memberUids[0] == request.auth.uid &&
+                       incoming().keys().hasAll(['roomCode', 'hostId', 'status', 'memberUids', 'players', 'currentTurnIndex', 'turnNumber', 'lastSpin', 'lastActionBanner', 'logs', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['roomCode', 'hostId', 'status', 'memberUids', 'players', 'currentTurnIndex', 'turnNumber', 'lastSpin', 'lastActionBanner', 'logs', 'createdAt', 'updatedAt']);
+
+      // Terminal state lock: once FINISHED, no further updates are permitted
+      allow update: if isSignedIn() &&
+                       isValidRoomCode(roomCode) &&
+                       isValidGameRoom(incoming()) &&
+                       existing().status != 'FINISHED' &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().hostId == existing().hostId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Join an open WAITING lobby
+                         (
+                           existing().status == 'WAITING' &&
+                           incoming().status == 'WAITING' &&
+                           !(request.auth.uid in existing().memberUids) &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'players', 'logs', 'lastActionBanner', 'updatedAt'])
+                         ) ||
+                         // Action 2: Leave a WAITING lobby (non-host)
+                         (
+                           existing().status == 'WAITING' &&
+                           request.auth.uid in existing().memberUids &&
+                           request.auth.uid != existing().hostId &&
+                           !(request.auth.uid in incoming().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'players', 'logs', 'lastActionBanner', 'updatedAt'])
+                         ) ||
+                         // Action 3: Host updates lobby/bots or starts match
+                         (
+                           existing().status == 'WAITING' &&
+                           request.auth.uid == existing().hostId &&
+                           (incoming().status == 'WAITING' || incoming().status == 'PLAYING') &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['players', 'status', 'currentTurnIndex', 'turnNumber', 'lastSpin', 'lastActionBanner', 'logs', 'updatedAt'])
+                         ) ||
+                         // Action 4: Member customizes token in WAITING lobby
+                         (
+                           existing().status == 'WAITING' &&
+                           request.auth.uid in existing().memberUids &&
+                           incoming().status == 'WAITING' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['players', 'lastActionBanner', 'updatedAt'])
+                         ) ||
+                         // Action 5: Active member advances turn or finishes game during PLAYING
+                         (
+                           existing().status == 'PLAYING' &&
+                           request.auth.uid in existing().memberUids &&
+                           (incoming().status == 'PLAYING' || incoming().status == 'FINISHED') &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['players', 'status', 'currentTurnIndex', 'turnNumber', 'lastSpin', 'lastActionBanner', 'logs', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidRoomCode(roomCode) && request.auth.uid == existing().hostId;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Road of Fortune",
+  "description": "Colorful 2D/isometric digital board game inspired by The Game of Life with offline AI bots and real-time Google Sign-In Firestore multiplayer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

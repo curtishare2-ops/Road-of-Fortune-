@@ -1,0 +1,132 @@
+{
+  "entities": {
+    "UserStats": {
+      "title": "UserStats",
+      "description": "Player career statistics stored under users/{userId}",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player display name"
+        },
+        "gamesPlayed": {
+          "type": "integer",
+          "description": "Total completed games"
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total first-place finishes"
+        },
+        "highestNetWorth": {
+          "type": "integer",
+          "description": "Best final net worth achieved"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "gamesPlayed",
+        "wins",
+        "highestNetWorth",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Real-time multiplayer Road of Fortune room and synchronized board state",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "6-character uppercase alphanumeric room code"
+        },
+        "hostId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the room creator"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["WAITING", "PLAYING", "FINISHED"],
+          "description": "Room lifecycle state"
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (1..4) of human participant Firebase UIDs"
+        },
+        "players": {
+          "type": "array",
+          "description": "Bounded list (1..4) of player state maps (human and AI bots)"
+        },
+        "currentTurnIndex": {
+          "type": "integer",
+          "description": "Index (0..3) of the player whose turn is active"
+        },
+        "turnNumber": {
+          "type": "integer",
+          "description": "Current turn counter"
+        },
+        "lastSpin": {
+          "type": "integer",
+          "description": "Most recent spin value (0..10)"
+        },
+        "lastActionBanner": {
+          "type": "string",
+          "description": "Short summary banner of the latest turn or milestone"
+        },
+        "logs": {
+          "type": "array",
+          "description": "Recent turn history log lines (up to 40)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostId",
+        "status",
+        "memberUids",
+        "players",
+        "currentTurnIndex",
+        "turnNumber",
+        "lastSpin",
+        "lastActionBanner",
+        "logs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserStats" },
+      "description": "Per-user career statistics isolated to the authenticated user"
+    },
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/GameRoom" },
+      "description": "Multiplayer game rooms keyed by 6-character room code"
+    }
+  }
+}

@@ -1,0 +1,847 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AttachMoney
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Celebration
+import androidx.compose.material.icons.rounded.ChildCare
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Work
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.example.game.GameEngine
+import com.example.model.CareerOption
+import com.example.model.HouseOption
+import com.example.model.PathChoice
+import com.example.model.PendingDecision
+import com.example.model.PlayerState
+import kotlin.math.cos
+import kotlin.math.sin
+
+private val HexagonShape = GenericShape { size, _ ->
+    val cx = size.width / 2f
+    val cy = size.height / 2f
+    val r = minOf(cx, cy)
+    for (i in 0 until 6) {
+        val rad = Math.toRadians(i * 60.0 - 30.0)
+        val x = cx + (r * cos(rad)).toFloat()
+        val y = cy + (r * sin(rad)).toFloat()
+        if (i == 0) moveTo(x, y) else lineTo(x, y)
+    }
+    close()
+}
+
+@Composable
+fun HexagonalActionBadge(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 52.dp,
+    fillColor: Color = Color(0xFF1D4ED8),
+    content: @Composable () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .shadow(8.dp, HexagonShape)
+            .clip(HexagonShape)
+            .clickable(onClick = onClick)
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = this.size.width / 2f
+            val cy = this.size.height / 2f
+            val rOuter = minOf(cx, cy)
+            val rInner = rOuter * 0.86f
+            fun hexPath(radius: Float): Path = Path().apply {
+                for (i in 0 until 6) {
+                    val rad = Math.toRadians(i * 60.0 - 30.0)
+                    val x = cx + (radius * cos(rad)).toFloat()
+                    val y = cy + (radius * sin(rad)).toFloat()
+                    if (i == 0) moveTo(x, y) else lineTo(x, y)
+                }
+                close()
+            }
+            drawPath(hexPath(rOuter), Color.White)
+            drawPath(
+                hexPath(rInner),
+                Brush.verticalGradient(listOf(Color(0xFF3B82F6), fillColor))
+            )
+            drawPath(hexPath(rInner), Color.White, style = Stroke(width = 2.5f, join = StrokeJoin.Round))
+        }
+        content()
+    }
+}
+
+@Composable
+fun ColorfulTileLogo(
+    modifier: Modifier = Modifier,
+    tileSize: Dp = 34.dp
+) {
+    val blocks = listOf(
+        "R" to Color(0xFFEF4444),
+        "O" to Color(0xFFF97316),
+        "A" to Color(0xFF22C55E),
+        "D" to Color(0xFF2563EB)
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+    ) {
+        blocks.forEach { (letter, color) ->
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(tileSize)
+                    .shadow(3.dp, RoundedCornerShape(9.dp))
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(color)
+                    .border(2.dp, Color.White, RoundedCornerShape(9.dp))
+            ) {
+                Text(
+                    text = letter,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = (tileSize.value * 0.54f).sp
+                    )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PlayerHudStrip(
+    players: List<PlayerState>,
+    currentTurnIndex: Int,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        players.forEachIndexed { idx, player ->
+            val isActive = idx == currentTurnIndex && !player.finished
+            if (isActive) {
+                // Featured Game-of-Life-2 Royal Blue Player Card
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Transparent,
+                    shadowElevation = 7.dp,
+                    border = BorderStroke(2.5.dp, Color.White),
+                    modifier = Modifier.width(236.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(Color(0xFF1D4ED8), Color(0xFF2563EB))
+                                )
+                            )
+                            .padding(8.dp)
+                    ) {
+                        // White-bordered Car Portrait Tile
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFFDBEAFE))
+                                .border(2.dp, Color.White, RoundedCornerShape(12.dp))
+                        ) {
+                            CarTokenCanvas(
+                                player = player,
+                                size = 44.dp,
+                                isHighlighted = false
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = player.name,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Work,
+                                    contentDescription = null,
+                                    tint = Color(0xFFBAE6FD),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = player.careerTitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFE0F2FE),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            // Recessed Crisp White Cash Pill
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color.White,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Payments,
+                                        contentDescription = "Cash",
+                                        tint = Color(0xFF16A34A),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = GameEngine.formatMoney(player.cash),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = if (player.cash >= 0) Color(0xFF0F172A) else Color(0xFFDC2626),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        // Right Compact Milestone Icons (Hearts, Degree/Salary, House)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            StatPillBadge(
+                                icon = Icons.Rounded.Favorite,
+                                iconTint = Color(0xFFEC4899),
+                                countText = "${player.familyCount}"
+                            )
+                            StatPillBadge(
+                                icon = Icons.Rounded.Home,
+                                iconTint = Color(0xFFF97316),
+                                countText = if (player.houseName.isNotBlank()) "1" else "0"
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Compact Secondary Player Chip
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp,
+                    border = BorderStroke(2.dp, player.carColorEnum.primaryColor)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        CarTokenCanvas(player = player, size = 32.dp)
+                        Column {
+                            Text(
+                                text = player.name.take(9),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFF0F172A),
+                                maxLines = 1
+                            )
+                            Text(
+                                text = GameEngine.formatMoney(player.cash),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = if (player.cash >= 0) Color(0xFF16A34A) else Color(0xFFDC2626)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatPillBadge(
+    icon: ImageVector,
+    iconTint: Color,
+    countText: String
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = Color(0xFF1E40AF),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.75f))
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = countText,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                color = Color.White
+            )
+        }
+    }
+}
+
+@Composable
+fun ActionBannerBar(
+    banner: String,
+    lastSpin: Int,
+    modifier: Modifier = Modifier
+) {
+    // Vivid Blue Ribbon Banner (matching "Which way to go?" banner in Image 2!)
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color.Transparent,
+        border = BorderStroke(2.dp, Color.White),
+        shadowElevation = 6.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(Color(0xFF0284C7), Color(0xFF2563EB))
+                    )
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            if (lastSpin > 0) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFFACC15))
+                        .border(2.dp, Color.White, CircleShape)
+                ) {
+                    Text(
+                        text = "$lastSpin",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color(0xFF0F172A)
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = null,
+                    tint = Color(0xFFFDE047)
+                )
+            }
+            Text(
+                text = banner,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TurnHistorySheet(
+    logs: List<String>,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.History,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Turn History Log",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            if (logs.isEmpty()) {
+                Text(
+                    text = "No moves logged yet. Spin the wheel to get started!",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                ) {
+                    itemsIndexed(logs.reversed()) { idx, entry ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "#${logs.size - idx}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = entry,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+fun PendingDecisionDialog(
+    decision: PendingDecision,
+    player: PlayerState,
+    onChooseStartPath: (PathChoice) -> Unit,
+    onChooseCareer: (CareerOption) -> Unit,
+    onMarriageSpinResult: (Int) -> Unit,
+    onChooseHouse: (HouseOption?) -> Unit,
+    onFamilySpinResult: (Int) -> Unit,
+    onAcknowledgeEvent: () -> Unit
+) {
+    val cardAccentColor = when (decision) {
+        PendingDecision.ChooseStartPath -> Color(0xFF2563EB)
+        is PendingDecision.ChooseCareer -> Color(0xFF2563EB)
+        PendingDecision.MarriageStop -> Color(0xFFEC4899)
+        is PendingDecision.BuyHouseStop -> Color(0xFFF97316)
+        PendingDecision.FamilySpinStop -> Color(0xFFEC4899)
+        is PendingDecision.LifeEventReveal -> if (decision.card.isGood) Color(0xFF10B981) else Color(0xFFF59E0B)
+    }
+
+    val floatingIcon = when (decision) {
+        PendingDecision.ChooseStartPath -> Icons.Rounded.School
+        is PendingDecision.ChooseCareer -> Icons.Rounded.Work
+        PendingDecision.MarriageStop -> Icons.Rounded.Favorite
+        is PendingDecision.BuyHouseStop -> Icons.Rounded.Home
+        PendingDecision.FamilySpinStop -> Icons.Rounded.ChildCare
+        is PendingDecision.LifeEventReveal -> if (decision.card.isGood) Icons.Rounded.AutoAwesome else Icons.Rounded.AttachMoney
+    }
+
+    val ribbonTitle = when (decision) {
+        PendingDecision.ChooseStartPath -> "Which way to go?"
+        is PendingDecision.ChooseCareer -> if (decision.isCollegeDegree) "Pick Your Degree Career" else "Pick Your Career"
+        PendingDecision.MarriageStop -> "Wedding Bell Chapel!"
+        is PendingDecision.BuyHouseStop -> "Dream Real Estate"
+        PendingDecision.FamilySpinStop -> "Family & Pet Park!"
+        is PendingDecision.LifeEventReveal -> decision.card.title
+    }
+
+    Dialog(onDismissRequest = {}) {
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 24.dp)
+        ) {
+            // Game of Life 2 White Card with Crisp Royal-Blue Double-Border
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = Color.White,
+                shadowElevation = 16.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .border(2.5.dp, Color(0xFF2563EB), RoundedCornerShape(22.dp))
+                        .background(Color(0xFFFCFDFF))
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, top = 34.dp, bottom = 18.dp)
+                ) {
+                    // Top Blue Header Ribbon (from Image 2)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF2563EB),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = ribbonTitle,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    when (decision) {
+                        PendingDecision.ChooseStartPath -> {
+                            Text(
+                                text = "${player.name}, choose your path forward:",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFF475569),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Twin White-Framed Double-Bordered Choice Cards (matching Investment / Family cards!)
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color.White,
+                                border = BorderStroke(2.5.dp, Color(0xFF2563EB)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onChooseStartPath(PathChoice.COLLEGE) }
+                                    .testTag("choose_college_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.padding(14.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFF2563EB))
+                                    ) {
+                                        Icon(Icons.Rounded.School, contentDescription = null, tint = Color.White)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("College Path (-$20,000)", style = MaterialTheme.typography.titleMedium, color = Color(0xFF0F172A))
+                                        Text("Unlock top degree salaries ($85K–$125K)", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF475569))
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = Color.White,
+                                border = BorderStroke(2.5.dp, Color(0xFF0EA5E9)),
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onChooseStartPath(PathChoice.CAREER) }
+                                    .testTag("choose_career_path_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.padding(14.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFFF97316))
+                                    ) {
+                                        Icon(Icons.Rounded.Work, contentDescription = null, tint = Color.White)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Career Fast-Track ($0)", style = MaterialTheme.typography.titleMedium, color = Color(0xFF0F172A))
+                                        Text("Earn paydays immediately ($65K–$80K)", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF475569))
+                                    }
+                                }
+                            }
+                        }
+
+                        is PendingDecision.ChooseCareer -> {
+                            Text(
+                                text = "Select 1 of 3 Career Cards:",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFF475569)
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            decision.options.forEachIndexed { idx, career ->
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = Color(0xFFEFF6FF),
+                                    border = BorderStroke(2.dp, Color(0xFF2563EB)),
+                                    shadowElevation = 3.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 5.dp)
+                                        .clickable { onChooseCareer(career) }
+                                        .testTag("career_option_$idx")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.padding(14.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(career.title, style = MaterialTheme.typography.titleMedium, color = Color(0xFF0F172A))
+                                            Text("${career.badge} • Salary Card", style = MaterialTheme.typography.labelSmall, color = Color(0xFF475569))
+                                        }
+                                        Surface(
+                                            color = Color(0xFFDCFCE7),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.5.dp, Color(0xFF16A34A))
+                                        ) {
+                                            Text(
+                                                text = GameEngine.formatMoney(career.salary),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = Color(0xFF14532D),
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        PendingDecision.MarriageStop -> {
+                            var spinning by remember { mutableStateOf(false) }
+                            Text(
+                                text = "Add a spouse peg to your car & spin for a Wedding Gift ($10K–$25K)!",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFF475569),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            SpinWheel(
+                                enabled = !spinning,
+                                isSpinning = spinning,
+                                onSpinStarted = { spinning = true },
+                                onSpinResult = { result ->
+                                    spinning = false
+                                    onMarriageSpinResult(result)
+                                },
+                                wheelSize = 188.dp,
+                                ctaLabel = "GIFT!"
+                            )
+                        }
+
+                        is PendingDecision.BuyHouseStop -> {
+                            Text(
+                                text = "Your Cash: ${GameEngine.formatMoney(player.cash)}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color(0xFF16A34A)
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            decision.options.forEachIndexed { idx, house ->
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = Color(0xFFFFF7ED),
+                                    border = BorderStroke(2.dp, Color(0xFFF97316)),
+                                    shadowElevation = 3.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 5.dp)
+                                        .clickable { onChooseHouse(house) }
+                                        .testTag("house_option_$idx")
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(house.name, style = MaterialTheme.typography.titleMedium, color = Color(0xFF0F172A))
+                                            Text(
+                                                text = "Buy ${GameEngine.formatMoney(house.cost)}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = Color(0xFFEA580C)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "${house.tagline} • Value: ${GameEngine.formatMoney(house.resaleValue)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF475569)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { onChooseHouse(null) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("skip_house_button")
+                            ) {
+                                Text("Keep Renting ($0)")
+                            }
+                        }
+
+                        PendingDecision.FamilySpinStop -> {
+                            var spinning by remember { mutableStateOf(false) }
+                            Text(
+                                text = "1–3: Golden Pup • 4–7: Baby • 8–10: TWINS!",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFF475569),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            SpinWheel(
+                                enabled = !spinning,
+                                isSpinning = spinning,
+                                onSpinStarted = { spinning = true },
+                                onSpinResult = { result ->
+                                    spinning = false
+                                    onFamilySpinResult(result)
+                                },
+                                wheelSize = 188.dp,
+                                ctaLabel = "SPIN!"
+                            )
+                        }
+
+                        is PendingDecision.LifeEventReveal -> {
+                            val card = decision.card
+                            Text(
+                                text = card.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFF475569),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (card.isGood) Color(0xFFDCFCE7) else Color(0xFFFEE2E2),
+                                border = BorderStroke(1.5.dp, if (card.isGood) Color(0xFF16A34A) else Color(0xFFDC2626))
+                            ) {
+                                Text(
+                                    text = if (card.isGood) {
+                                        "Collect ${GameEngine.formatMoney(card.cashDelta)}"
+                                    } else {
+                                        "Pay ${GameEngine.formatMoney(-card.cashDelta)}"
+                                    },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = if (card.isGood) Color(0xFF14532D) else Color(0xFF991B1B),
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(
+                                onClick = onAcknowledgeEvent,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("acknowledge_event_button")
+                            ) {
+                                Text("Continue")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating Top Badge Icon overlapping top edge (matching Image 2's house/pacifier badge!)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .offset(y = (-24).dp)
+                    .size(54.dp)
+                    .shadow(8.dp, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(cardAccentColor)
+                    .border(3.dp, Color.White, RoundedCornerShape(16.dp))
+            ) {
+                Icon(
+                    imageVector = floatingIcon,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+        }
+    }
+}
