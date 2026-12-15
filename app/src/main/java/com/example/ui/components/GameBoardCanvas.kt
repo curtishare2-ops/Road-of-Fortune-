@@ -60,6 +60,7 @@ import com.example.R
 import com.example.audio.SoundEffects
 import com.example.game.GameEngine
 import com.example.game.RoadOfFortuneBoard
+import com.example.model.GameMap
 import com.example.model.PlayerState
 import com.example.ui.threed.Camera3D
 import com.example.ui.threed.Scene3DCollector
@@ -94,7 +95,8 @@ private class CarMotionState(
     var yawRad: Float,
     var wheelSpinRad: Float = 0f,
     var bounceY: Float = 0f,
-    var rollRad: Float = 0f
+    var rollRad: Float = 0f,
+    var steerRad: Float = 0f
 )
 
 private data class FloatingCashPopup(
@@ -109,6 +111,7 @@ fun GameBoardCanvas(
     players: List<PlayerState>,
     activePlayerIndex: Int,
     modifier: Modifier = Modifier,
+    selectedMap: GameMap = GameMap.HAMILTON_OH,
     fastMode: Boolean = false,
     isTurnAnimating: Boolean = false,
     topHudClearance: Dp = 150.dp,
@@ -320,6 +323,7 @@ fun GameBoardCanvas(
                         st.wheelSpinRad += deltaProg * 3.8f
                         st.bounceY = abs(sin(st.wheelSpinRad * 0.85f)) * 3.2f
                         st.rollRad = (yawDelta * 0.65f).coerceIn(-0.18f, 0.18f)
+                        st.steerRad = (yawDelta * 1.6f).coerceIn(-0.48f, 0.48f)
 
                         if (nextProg >= maxProg - 0.001f && st.arrivalNotifiedTile != st.logicalTileIndex) {
                             st.visualProgress = maxProg
@@ -335,6 +339,7 @@ fun GameBoardCanvas(
                         st.yawRad = wrapRad(st.yawRad + yawDelta * alphaSettle)
                         st.bounceY *= (1f - alphaSettle)
                         st.rollRad *= (1f - alphaSettle)
+                        st.steerRad *= (1f - alphaSettle)
 
                         if (st.arrivalNotifiedTile != st.logicalTileIndex) {
                             st.arrivalNotifiedTile = st.logicalTileIndex
@@ -463,6 +468,7 @@ fun GameBoardCanvas(
                     bounceY = st?.bounceY ?: 0f,
                     isHighlighted = idx == activePlayerIndex,
                     rollRad = st?.rollRad ?: 0f,
+                    steerRad = st?.steerRad ?: 0f,
                     animTimeSec = animTimeSec,
                     playerSeed = idx
                 )

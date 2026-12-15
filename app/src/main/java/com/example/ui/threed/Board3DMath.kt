@@ -426,7 +426,8 @@ class Scene3DCollector(
         color: Color,
         rings: Int = 3,
         sectors: Int = 8,
-        ambient: Float = 0.58f
+        ambient: Float = 0.58f,
+        depthBias: Float = 0f
     ) {
         val cosY = cos(yawRad)
         val sinY = sin(yawRad)
@@ -473,16 +474,17 @@ class Scene3DCollector(
 
                 val col = shade(color, worldNormal, ambient = ambient)
                 when {
-                    r == 0 -> emitTri(p01, p11, Vec3(center.x, center.y - ry, center.z), col)
-                    r == totalRings - 1 -> emitTri(p00, p10, Vec3(center.x, center.y + ry, center.z), col)
-                    else -> emitQuad(p01, p11, p10, p00, col)
+                    r == 0 -> emitTri(p01, p11, Vec3(center.x, center.y - ry, center.z), col, depthBias = depthBias)
+                    r == totalRings - 1 -> emitTri(p00, p10, Vec3(center.x, center.y + ry, center.z), col, depthBias = depthBias)
+                    else -> emitQuad(p01, p11, p10, p00, col, depthBias = depthBias)
                 }
             }
         }
     }
 
     /**
-     * True 8-sided sculpted 3D wheel with rubber tire tread, recessed silver alloy rim, and spinning cross spokes.
+     * True 8-sided sculpted 3D wheel with rubber tire tread, recessed silver alloy rim, spinning spokes,
+     * crimson brake caliper, and optional steering angle for front wheels.
      */
     fun emitWheel3D(
         center: Vec3,
@@ -493,10 +495,13 @@ class Scene3DCollector(
         tireColor: Color = Color(0xFF0F172A),
         rimColor: Color = Color(0xFFE2E8F0),
         isRightSide: Boolean,
-        rollRad: Float = 0f
+        rollRad: Float = 0f,
+        steerRad: Float = 0f,
+        depthBias: Float = 0f
     ) {
-        val cosY = cos(yawRad)
-        val sinY = sin(yawRad)
+        val effYaw = yawRad + steerRad
+        val cosY = cos(effYaw)
+        val sinY = sin(effYaw)
         val cosR = if (rollRad != 0f) cos(rollRad) else 1f
         val sinR = if (rollRad != 0f) sin(rollRad) else 0f
 
@@ -534,44 +539,62 @@ class Scene3DCollector(
                 (outerPts[i].z + innerPts[next].z) * 0.5f
             )
             if (worldN.dot(camera.eye - mid) > -0.1f) {
-                emitQuad(outerPts[i], outerPts[next], innerPts[next], innerPts[i], shade(tireColor, worldN, 0.50f))
+                emitQuad(
+                    outerPts[i],
+                    outerPts[next],
+                    innerPts[next],
+                    innerPts[i],
+                    fillArgb = shade(tireColor, worldN, 0.50f),
+                    depthBias = depthBias
+                )
             }
         }
 
-        // Visible sidewall + alloy rim + spinning spokes
+        // Visible sidewall + alloy rim + crimson brake caliper + spinning spokes
         val sideNormal = Vec3(if (isRightSide) cosY else -cosY, 0f, if (isRightSide) -sinY else sinY).normalized()
         val tireSideArgb = shade(Color(0xFF1E293B), sideNormal, 0.55f)
         val rimSideArgb = shade(rimColor, sideNormal, 0.72f)
         val hubX = if (isRightSide) hx + 0.15f else -hx - 0.15f
         val hubCenter = pt(hubX, 0f, 0f)
-        val rimRadius = radius * 0.58f
+        val rimRadius = radius * 0.62f
 
         for (i in 0 until sides) {
             val next = (i + 1) % sides
-            emitTri(hubCenter, outerPts[i], outerPts[next], tireSideArgb)
+            emitTri(hubCenter, outerPts[i], outerPts[next], tireSideArgb, depthBias = depthBias)
             val a0 = wheelSpinRad + i * (2.0 * Math.PI / sides).toFloat()
             val a1 = wheelSpinRad + next * (2.0 * Math.PI / sides).toFloat()
             val r0 = pt(hubX + if (isRightSide) 0.12f else -0.12f, rimRadius * sin(a0), rimRadius * cos(a0))
             val r1 = pt(hubX + if (isRightSide) 0.12f else -0.12f, rimRadius * sin(a1), rimRadius * cos(a1))
-            emitTri(hubCenter, r0, r1, rimSideArgb)
+            emitTri(hubCenter, r0, r1, rimSideArgb, depthBias = depthBias - 0.1f)
         }
 
-        // Spinning chrome spoke cross + center cap
+        // Inner crimson brake caliper accent
+        val calX = hubX + if (isRightSide) 0.24f else -0.24f
+        emitQuad(
+            pt(calX, radius * 0.44f, radius * 0.12f),
+            pt(calX, radius * 0.44f, -radius * 0.24f),
+            pt(calX, radius * 0.14f, -radius * 0.24f),
+            pt(calX, radius * 0.14f, radius * 0.12f),
+            fillArgb = Color(0xFFDC2626).toArgb(),
+            depthBias = depthBias - 0.25f
+        )
+
+        // Spinning chrome spoke cross + center hub cap
         val spokeX = hubX + if (isRightSide) 0.35f else -0.35f
         val spokeArgb = Color.White.toArgb()
         for (s in 0 until 2) {
             val ang = wheelSpinRad + s * (Math.PI / 2.0).toFloat()
             val dy = rimRadius * 0.88f * sin(ang)
             val dz = rimRadius * 0.88f * cos(ang)
-            val py = 0.75f * cos(ang)
-            val pz = -0.75f * sin(ang)
+            val py = 0.72f * cos(ang)
+            val pz = -0.72f * sin(ang)
             emitQuad(
                 pt(spokeX, dy + py, dz + pz),
                 pt(spokeX, -dy + py, -dz + pz),
                 pt(spokeX, -dy - py, -dz - pz),
                 pt(spokeX, dy - py, dz - pz),
                 fillArgb = spokeArgb,
-                depthBias = -0.4f
+                depthBias = depthBias - 0.4f
             )
         }
     }
@@ -583,7 +606,8 @@ class Scene3DCollector(
         sizeZ: Float,
         yawRad: Float,
         roofColor: Color,
-        strokeColor: Color? = null
+        strokeColor: Color? = null,
+        depthBias: Float = 0f
     ) {
         val hx = sizeX * 0.5f
         val hz = sizeZ * 0.5f
@@ -616,7 +640,15 @@ class Scene3DCollector(
                 (pts.first.z + pts.second.z + apex.z) / 3f
             )
             if (n.dot(camera.eye - mid) > -0.1f) {
-                emitTri(pts.first, pts.second, pts.third, shade(roofColor, n), sArgb, if (sArgb != 0) 0.9f else 0f)
+                emitTri(
+                    pts.first,
+                    pts.second,
+                    pts.third,
+                    shade(roofColor, n),
+                    sArgb,
+                    if (sArgb != 0) 0.9f else 0f,
+                    depthBias = depthBias
+                )
             }
         }
     }
@@ -629,7 +661,8 @@ class Scene3DCollector(
         sideColor: Color,
         rimColor: Color = Color.White,
         rimStrokeWidth: Float = 1.4f,
-        topLabel: String? = null
+        topLabel: String? = null,
+        depthBias: Float = 0f
     ) {
         val topY = center.y + height * 0.5f
         val botY = center.y - height * 0.5f
@@ -651,7 +684,7 @@ class Scene3DCollector(
             )
             val normal = Vec3(mid.x - center.x, 0f, mid.z - center.z).normalized()
             if (normal.dot(camera.eye - mid) > 0f) {
-                emitQuad(topPts[i], topPts[next], botPts[next], botPts[i], shade(sideColor, normal))
+                emitQuad(topPts[i], topPts[next], botPts[next], botPts[i], shade(sideColor, normal), depthBias = depthBias)
             }
         }
 
@@ -659,7 +692,7 @@ class Scene3DCollector(
         val topArgb = shade(topColor, WORLD_UP, 0.68f)
         for (i in 0 until 8) {
             val next = (i + 1) % 8
-            emitTri(Vec3(center.x, topY, center.z), topPts[i], topPts[next], topArgb, rimArgb, rimStrokeWidth)
+            emitTri(Vec3(center.x, topY, center.z), topPts[i], topPts[next], topArgb, rimArgb, rimStrokeWidth, depthBias = depthBias)
         }
         if (topLabel != null) {
             emitQuad(
@@ -668,11 +701,183 @@ class Scene3DCollector(
                 Vec3(center.x + 10f, topY + 0.5f, center.z - 10f),
                 Vec3(center.x - 10f, topY + 0.5f, center.z - 10f),
                 fillArgb = 0,
-                depthBias = -2f,
+                depthBias = depthBias - 2f,
                 label = topLabel,
                 labelArgb = android.graphics.Color.WHITE,
                 labelWorldScale = 12f
             )
+        }
+    }
+
+    /**
+     * Modular procedural building inspired by mrdoob/slop-newyork: crisp facade volume, cornice trim,
+     * animated-look lit & reflective glass window grids on camera-facing walls, and optional awning/roof.
+     */
+    fun emitFacadeBuilding3D(
+        baseCenter: Vec3,
+        width: Float,
+        height: Float,
+        depth: Float,
+        yawRad: Float = 0f,
+        wallColor: Color,
+        trimColor: Color,
+        windowColor: Color = Color(0xFF38BDF8),
+        cols: Int = 3,
+        floors: Int = 3,
+        gableRoofColor: Color? = null,
+        awningColor: Color? = null,
+        depthBias: Float = 0f
+    ) {
+        val bodyCenter = Vec3(baseCenter.x, baseCenter.y + height * 0.5f, baseCenter.z)
+        emitBox3D(
+            center = bodyCenter,
+            sizeX = width,
+            sizeY = height,
+            sizeZ = depth,
+            yawRad = yawRad,
+            baseColor = wallColor,
+            topColor = trimColor,
+            depthBias = depthBias
+        )
+        // Cornice parapet trim
+        emitBox3D(
+            center = Vec3(baseCenter.x, baseCenter.y + height + 2.2f, baseCenter.z),
+            sizeX = width + 3.4f,
+            sizeY = 4.4f,
+            sizeZ = depth + 3.4f,
+            yawRad = yawRad,
+            baseColor = trimColor,
+            topColor = trimColor,
+            depthBias = depthBias - 0.1f
+        )
+        if (gableRoofColor != null) {
+            emitPyramidRoof3D(
+                baseCenter = Vec3(baseCenter.x, baseCenter.y + height + 4.4f, baseCenter.z),
+                sizeX = width + 5f,
+                height = height * 0.28f,
+                sizeZ = depth + 5f,
+                yawRad = yawRad,
+                roofColor = gableRoofColor,
+                depthBias = depthBias - 0.2f
+            )
+        }
+
+        val cosY = cos(yawRad)
+        val sinY = sin(yawRad)
+        val hx = width * 0.5f
+        val hz = depth * 0.5f
+        fun localPt(lx: Float, ly: Float, lz: Float) = Vec3(
+            baseCenter.x + lx * cosY + lz * sinY,
+            baseCenter.y + ly,
+            baseCenter.z - lx * sinY + lz * cosY
+        )
+
+        val frontNormal = Vec3(sinY, 0f, cosY)
+        val rightNormal = Vec3(cosY, 0f, -sinY)
+        val camVec = camera.eye - bodyCenter
+
+        // Optional storefront awning on front (+Z) face
+        if (awningColor != null) {
+            emitBox3D(
+                center = localPt(0f, (height * 0.24f).coerceAtLeast(11f), hz + 3.5f),
+                sizeX = width * 0.84f,
+                sizeY = 3.2f,
+                sizeZ = 7.5f,
+                yawRad = yawRad,
+                baseColor = awningColor,
+                topColor = Color.White,
+                depthBias = depthBias - 0.35f
+            )
+        }
+
+        // Window grids on visible faces
+        val safeCols = cols.coerceIn(1, 5)
+        val safeFloors = floors.coerceIn(1, 7)
+        val startFloorY = if (awningColor != null) height * 0.34f else height * 0.14f
+        val spanY = (height * 0.90f - startFloorY).coerceAtLeast(6f)
+        val winH = (spanY / safeFloors) * 0.56f
+        val winW = (width / safeCols) * 0.52f
+
+        val litGlass = Color(0xFFFEF08A)
+        val coolGlass = windowColor
+
+        if (frontNormal.dot(camVec) > 0f) {
+            val fz = hz + 0.45f
+            for (fl in 0 until safeFloors) {
+                val wy = startFloorY + (fl + 0.5f) * (spanY / safeFloors)
+                for (c in 0 until safeCols) {
+                    val wx = -hx * 0.78f + (c + 0.5f) * (width * 0.78f * 2f / safeCols)
+                    val isLit = (fl + c * 2) % 4 == 0
+                    val argb = shade(if (isLit) litGlass else coolGlass, frontNormal, ambient = if (isLit) 0.82f else 0.62f)
+                    emitQuad(
+                        localPt(wx - winW * 0.5f, wy + winH * 0.5f, fz),
+                        localPt(wx + winW * 0.5f, wy + winH * 0.5f, fz),
+                        localPt(wx + winW * 0.5f, wy - winH * 0.5f, fz),
+                        localPt(wx - winW * 0.5f, wy - winH * 0.5f, fz),
+                        fillArgb = argb,
+                        depthBias = depthBias - 0.4f
+                    )
+                }
+            }
+        } else {
+            val bz = -hz - 0.45f
+            val backNormal = Vec3(-sinY, 0f, -cosY)
+            for (fl in 0 until safeFloors) {
+                val wy = startFloorY + (fl + 0.5f) * (spanY / safeFloors)
+                for (c in 0 until safeCols) {
+                    val wx = -hx * 0.78f + (c + 0.5f) * (width * 0.78f * 2f / safeCols)
+                    val isLit = (fl + c * 3) % 5 == 0
+                    val argb = shade(if (isLit) litGlass else coolGlass, backNormal, ambient = if (isLit) 0.80f else 0.58f)
+                    emitQuad(
+                        localPt(wx + winW * 0.5f, wy + winH * 0.5f, bz),
+                        localPt(wx - winW * 0.5f, wy + winH * 0.5f, bz),
+                        localPt(wx - winW * 0.5f, wy - winH * 0.5f, bz),
+                        localPt(wx + winW * 0.5f, wy - winH * 0.5f, bz),
+                        fillArgb = argb,
+                        depthBias = depthBias - 0.4f
+                    )
+                }
+            }
+        }
+
+        val sideWinW = (depth / safeCols) * 0.48f
+        if (rightNormal.dot(camVec) > 0f) {
+            val rx = hx + 0.45f
+            for (fl in 0 until safeFloors) {
+                val wy = startFloorY + (fl + 0.5f) * (spanY / safeFloors)
+                for (c in 0 until safeCols) {
+                    val wz = -hz * 0.74f + (c + 0.5f) * (depth * 0.74f * 2f / safeCols)
+                    val isLit = (fl * 2 + c) % 4 == 1
+                    val argb = shade(if (isLit) litGlass else coolGlass, rightNormal, ambient = if (isLit) 0.80f else 0.60f)
+                    emitQuad(
+                        localPt(rx, wy + winH * 0.5f, wz + sideWinW * 0.5f),
+                        localPt(rx, wy + winH * 0.5f, wz - sideWinW * 0.5f),
+                        localPt(rx, wy - winH * 0.5f, wz - sideWinW * 0.5f),
+                        localPt(rx, wy - winH * 0.5f, wz + sideWinW * 0.5f),
+                        fillArgb = argb,
+                        depthBias = depthBias - 0.4f
+                    )
+                }
+            }
+        } else {
+            val lx = -hx - 0.45f
+            val leftNormal = Vec3(-cosY, 0f, sinY)
+            for (fl in 0 until safeFloors) {
+                val wy = startFloorY + (fl + 0.5f) * (spanY / safeFloors)
+                for (c in 0 until safeCols) {
+                    val wz = -hz * 0.74f + (c + 0.5f) * (depth * 0.74f * 2f / safeCols)
+                    val isLit = (fl + c) % 4 == 2
+                    val argb = shade(if (isLit) litGlass else coolGlass, leftNormal, ambient = if (isLit) 0.80f else 0.58f)
+                    emitQuad(
+                        localPt(lx, wy + winH * 0.5f, wz - sideWinW * 0.5f),
+                        localPt(lx, wy + winH * 0.5f, wz + sideWinW * 0.5f),
+                        localPt(lx, wy - winH * 0.5f, wz + sideWinW * 0.5f),
+                        localPt(lx, wy - winH * 0.5f, wz - sideWinW * 0.5f),
+                        fillArgb = argb,
+                        depthBias = depthBias - 0.4f
+                    )
+                }
+            }
         }
     }
 

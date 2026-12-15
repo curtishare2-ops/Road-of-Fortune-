@@ -180,7 +180,7 @@ fun RoadOfFortuneApp() {
         AppScreen.SOLO_SETUP -> {
             SoloSetupScreen(
                 onBack = { currentScreen = AppScreen.HOME },
-                onStartMatch = { name, color, gender, hair, skin, bots, fastBots ->
+                onStartMatch = { name, color, gender, hair, skin, bots, fastBots, selectedMap ->
                     soloViewModel.startNewSoloMatch(
                         humanName = name,
                         carColor = color,
@@ -188,7 +188,8 @@ fun RoadOfFortuneApp() {
                         hairStyle = hair,
                         skinTone = skin,
                         botPersonalities = bots,
-                        fastBotSpeed = fastBots
+                        fastBotSpeed = fastBots,
+                        selectedMap = selectedMap
                     )
                     currentScreen = AppScreen.SOLO_GAME
                 }
@@ -207,6 +208,7 @@ fun RoadOfFortuneApp() {
                 val active = soloState.activePlayer
                 GameBoardScaffold(
                     title = "Solo Road Trip",
+                    selectedMap = soloState.selectedMap,
                     players = soloState.players,
                     currentTurnIndex = soloState.currentTurnIndex,
                     lastSpin = soloState.lastSpin,
@@ -312,6 +314,7 @@ private fun MultiplayerCoordinator(
             val isMyTurn = activePlayer?.id == viewModel.currentUserId
             GameBoardScaffold(
                 title = "Room ${activeRoom.roomCode}",
+                selectedMap = activeRoom.selectedMapEnum,
                 players = activeRoom.players,
                 currentTurnIndex = activeRoom.currentTurnIndex,
                 lastSpin = activeRoom.lastSpin,
@@ -360,8 +363,8 @@ private fun MultiplayerCoordinator(
                 activeRoomState = activeRoomState,
                 localState = localState,
                 onBackToHome = onBackHome,
-                onCreateRoom = { color, gender, hair, skin ->
-                    viewModel.createPrivateRoom(color, gender, hair, skin)
+                onCreateRoom = { color, gender, hair, skin, map ->
+                    viewModel.createPrivateRoom(color, gender, hair, skin, map)
                 },
                 onJoinRoom = { code, color, gender, hair, skin ->
                     viewModel.joinRoomByCode(code, color, gender, hair, skin)
@@ -370,6 +373,7 @@ private fun MultiplayerCoordinator(
                 onUpdateOwnToken = { room, color, gender, hair, skin ->
                     viewModel.updateMyLobbyCustomization(room, color, gender, hair, skin)
                 },
+                onSelectMap = { room, map -> viewModel.updateSelectedMap(room, map) },
                 onAddBot = { room, personality -> viewModel.addBotToLobby(room, personality) },
                 onRemoveBot = { room, botId -> viewModel.removeBotFromLobby(room, botId) },
                 onStartMatch = { room -> viewModel.startMultiplayerMatch(room) },

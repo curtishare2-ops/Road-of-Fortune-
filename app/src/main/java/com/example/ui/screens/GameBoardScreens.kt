@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import com.example.game.RoadOfFortuneBoard
 import com.example.model.CareerOption
 import com.example.model.EventCutsceneData
+import com.example.model.GameMap
 import com.example.model.HouseOption
 import com.example.model.PathChoice
 import com.example.model.PendingDecision
@@ -64,15 +65,18 @@ import com.example.ui.components.ConfettiOverlay
 import com.example.ui.components.EventCutsceneOverlay
 import com.example.ui.components.GameBoardCanvas
 import com.example.ui.components.HexagonalActionBadge
+import com.example.ui.components.LoadingSplashOverlay
 import com.example.ui.components.PendingDecisionDialog
 import com.example.ui.components.PlayerHudStrip
 import com.example.ui.components.SpinWheel
 import com.example.ui.components.TurnHistorySheet
+import com.example.ui.threed.Board3DSceneryCache
 import kotlin.math.roundToInt
 
 @Composable
 fun GameBoardScaffold(
     title: String,
+    selectedMap: GameMap = GameMap.HAMILTON_OH,
     players: List<PlayerState>,
     currentTurnIndex: Int,
     lastSpin: Int,
@@ -113,6 +117,7 @@ fun GameBoardScaffold(
 
     var showHistory by remember { mutableStateOf(false) }
     var showMusicPopover by remember { mutableStateOf(false) }
+    var isBoardReady by remember { mutableStateOf(Board3DSceneryCache.isWarmedUp) }
     val activePlayer = players.getOrNull(currentTurnIndex)
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -120,6 +125,7 @@ fun GameBoardScaffold(
         GameBoardCanvas(
             players = players,
             activePlayerIndex = currentTurnIndex,
+            selectedMap = selectedMap,
             fastMode = fastSpinTurbo || fastBotSpeed,
             isTurnAnimating = isTurnAnimating || isSpinning,
             topHudClearance = 152.dp,
@@ -166,7 +172,7 @@ fun GameBoardScaffold(
                         shadowElevation = 6.dp
                     ) {
                         Text(
-                            text = title,
+                            text = "$title • ${selectedMap.displayName}",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                             color = Color.White,
                             maxLines = 1,
@@ -404,6 +410,12 @@ fun GameBoardScaffold(
         }
 
         ConfettiOverlay(burstId = confettiBurstId)
+
+        LoadingSplashOverlay(
+            visible = !isBoardReady,
+            selectedMap = selectedMap,
+            onLoaded = { isBoardReady = true }
+        )
     }
 }
 

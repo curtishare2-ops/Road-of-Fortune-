@@ -55,6 +55,7 @@ service cloud.firestore {
              data.hostId.size() >= 1 &&
              data.hostId.size() <= 128 &&
              data.status in ['WAITING', 'PLAYING', 'FINISHED'] &&
+             (!('selectedMap' in data) || data.selectedMap in ['HAMILTON_OH', 'NEW_YORK', 'TOKYO_METRO', 'COASTAL_RESORT']) &&
              data.memberUids is list &&
              data.memberUids.size() >= 1 &&
              data.memberUids.size() <= 4 &&
@@ -125,8 +126,8 @@ service cloud.firestore {
                        incoming().status == 'WAITING' &&
                        incoming().memberUids.size() == 1 &&
                        incoming().memberUids[0] == request.auth.uid &&
-                       incoming().keys().hasAll(['roomCode', 'hostId', 'status', 'memberUids', 'players', 'currentTurnIndex', 'turnNumber', 'lastSpin', 'lastActionBanner', 'logs', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['roomCode', 'hostId', 'status', 'memberUids', 'players', 'currentTurnIndex', 'turnNumber', 'lastSpin', 'lastActionBanner', 'logs', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasAll(['roomCode', 'hostId', 'status', 'selectedMap', 'memberUids', 'players', 'currentTurnIndex', 'turnNumber', 'lastSpin', 'lastActionBanner', 'logs', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['roomCode', 'hostId', 'status', 'selectedMap', 'memberUids', 'players', 'currentTurnIndex', 'turnNumber', 'lastSpin', 'lastActionBanner', 'logs', 'createdAt', 'updatedAt']);
 
       // Terminal state lock: once FINISHED, no further updates are permitted
       allow update: if isSignedIn() &&
@@ -155,12 +156,12 @@ service cloud.firestore {
                            incoming().memberUids.size() == existing().memberUids.size() - 1 &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'players', 'logs', 'lastActionBanner', 'updatedAt'])
                          ) ||
-                         // Action 3: Host updates lobby/bots or starts match
+                         // Action 3: Host updates lobby/bots/map or starts match
                          (
                            existing().status == 'WAITING' &&
                            request.auth.uid == existing().hostId &&
                            (incoming().status == 'WAITING' || incoming().status == 'PLAYING') &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['players', 'status', 'currentTurnIndex', 'turnNumber', 'lastSpin', 'lastActionBanner', 'logs', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['selectedMap', 'players', 'status', 'currentTurnIndex', 'turnNumber', 'lastSpin', 'lastActionBanner', 'logs', 'updatedAt'])
                          ) ||
                          // Action 4: Member customizes token in WAITING lobby
                          (

@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.model.CarColor
+import com.example.model.GameMap
 import com.example.model.GameRoom
 import com.example.model.PlayerState
 import com.example.model.RoomStatus
@@ -140,7 +141,10 @@ class GameRepository(
         )
     }
 
-    suspend fun createRoom(hostPlayer: PlayerState): Result<String> {
+    suspend fun createRoom(
+        hostPlayer: PlayerState,
+        selectedMap: GameMap = GameMap.HAMILTON_OH
+    ): Result<String> {
         var docPath = "rooms"
         return try {
             val uid = requireUserId()
@@ -151,13 +155,14 @@ class GameRepository(
                 "roomCode" to code,
                 "hostId" to uid,
                 "status" to RoomStatus.WAITING.name,
+                "selectedMap" to selectedMap.name,
                 "memberUids" to listOf(uid),
                 "players" to listOf(seatedHost.toFirestoreMap()),
                 "currentTurnIndex" to 0L,
                 "turnNumber" to 1L,
                 "lastSpin" to 0L,
-                "lastActionBanner" to "${seatedHost.name} opened room $code!",
-                "logs" to listOf("${seatedHost.name} created room $code"),
+                "lastActionBanner" to "${seatedHost.name} opened room $code (${selectedMap.displayName})!",
+                "logs" to listOf("${seatedHost.name} created room $code on ${selectedMap.displayName}"),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -167,6 +172,30 @@ class GameRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateLobbyMap(
+        roomCode: String,
+        selectedMap: GameMap,
+        banner: String
+    ): Result<Unit> {
+        val docPath = "rooms/$roomCode"
+        return try {
+            requireUserId()
+            db.collection("rooms").document(roomCode).update(
+                mapOf(
+                    "selectedMap" to selectedMap.name,
+                    "lastActionBanner" to banner.take(240),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }

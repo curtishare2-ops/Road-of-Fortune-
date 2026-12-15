@@ -64,6 +64,11 @@
           "enum": ["WAITING", "PLAYING", "FINISHED"],
           "description": "Room lifecycle state"
         },
+        "selectedMap": {
+          "type": "string",
+          "enum": ["HAMILTON_OH", "NEW_YORK", "TOKYO_METRO", "COASTAL_RESORT"],
+          "description": "Selected 3D city map for the match"
+        },
         "memberUids": {
           "type": "array",
           "description": "Bounded list (1..4) of human participant Firebase UIDs"
@@ -107,6 +112,7 @@
         "roomCode",
         "hostId",
         "status",
+        "selectedMap",
         "memberUids",
         "players",
         "currentTurnIndex",

@@ -496,25 +496,25 @@ object RoadOfFortuneBoard {
             }
 
             val (type, title, subtitle) = when {
-                idx == RETIREMENT_TILE -> Triple(TileType.RETIREMENT, "Retirement Estates", "Grand Clubhouse Finish!")
-                idx == 94 -> Triple(TileType.STOP_HOUSE, "Starter Suburbs Realty", "Buy Starter Home ($80K–$140K)")
-                idx == 126 -> Triple(TileType.STOP_MARRIAGE, "Wedding Chapel", "Get Married & Gift Spin!")
-                idx == 190 -> Triple(TileType.STOP_CAREER, "Executive Recruiter", "Optional Career Switch")
-                idx == 268 -> Triple(TileType.STOP_FAMILY, "Family & Pet Park", "Spin for Pet, Baby, or Twins!")
-                idx == 304 -> Triple(TileType.STOP_HOUSE, "Family Valley Homes", "Upgrade Home ($180K–$280K)")
-                idx == 378 -> Triple(TileType.STOP_FAMILY, "Second Family Spin!", "More Backseat Pegs!")
-                idx == 392 -> Triple(TileType.STOP_HOUSE, "Coastline Luxury Estates", "Luxury Villas ($350K–$500K)")
+                idx == RETIREMENT_TILE -> Triple(TileType.RETIREMENT, "Lindenwald Estates", "Grand Clubhouse Finish!")
+                idx == 94 -> Triple(TileType.STOP_HOUSE, "Highland Suburbs Realty", "Buy Starter Home ($80K–$140K)")
+                idx == 126 -> Triple(TileType.STOP_MARRIAGE, "Hamilton Chapel", "Get Married & Gift Spin!")
+                idx == 190 -> Triple(TileType.STOP_CAREER, "Courthouse Square Recruiter", "Optional Career Switch")
+                idx == 268 -> Triple(TileType.STOP_FAMILY, "Riverfront Family Park", "Spin for Pet, Baby, or Twins!")
+                idx == 304 -> Triple(TileType.STOP_HOUSE, "Great Miami Valley Homes", "Upgrade Home ($180K–$280K)")
+                idx == 378 -> Triple(TileType.STOP_FAMILY, "Highland Park Family Spin!", "More Backseat Pegs!")
+                idx == 392 -> Triple(TileType.STOP_HOUSE, "Lindenwald Manor Realty", "Luxury Villas ($350K–$500K)")
                 idx in paydaySet -> Triple(TileType.PAYDAY, "Payday!", "Collect Exact Salary")
                 idx in nightSchoolTiles -> Triple(TileType.NIGHT_SCHOOL, "Night School & Promotion", "Earn a Raise or New Career!")
-                idx in stockTiles -> Triple(TileType.STOCK_INVEST, "Market Exchange", "Invest or Collect Dividend")
-                idx in taxTiles -> Triple(TileType.TAXES_DUE, "Taxes Due", "Proportional Tax Deduction")
+                idx in stockTiles -> Triple(TileType.STOCK_INVEST, "High St. Exchange", "Invest or Collect Dividend")
+                idx in taxTiles -> Triple(TileType.TAXES_DUE, "Butler County Taxes Due", "Proportional Tax Deduction")
                 else -> {
                     val streetName = when (stage) {
-                        LifeStage.STARTER_SUBURBS -> "Maple Plaza"
-                        LifeStage.DOWNTOWN_CAREER -> "Skyline Ave"
-                        LifeStage.FAMILY_VALLEY -> "Clover Trail"
-                        LifeStage.COASTLINE_STRIP -> "Boardwalk Blvd"
-                        else -> "Sunset Ridge"
+                        LifeStage.STARTER_SUBURBS -> "Highland Ave"
+                        LifeStage.DOWNTOWN_CAREER -> "High St. Downtown"
+                        LifeStage.FAMILY_VALLEY -> "Main St. Crossing"
+                        LifeStage.COASTLINE_STRIP -> "Erie Blvd Strip"
+                        else -> "Pleasant Ave"
                     }
                     Triple(TileType.LIFE_EVENT, streetName, "Draw Fortune Card")
                 }

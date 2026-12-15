@@ -14,6 +14,7 @@ import com.example.model.CareerOption
 import com.example.model.CutsceneCategory
 import com.example.model.DriverGender
 import com.example.model.EventCutsceneData
+import com.example.model.GameMap
 import com.example.model.GameRoom
 import com.example.model.HairStyle
 import com.example.model.HouseOption
@@ -248,10 +249,12 @@ class MultiplayerViewModel(
         carColor: CarColor,
         driverGender: DriverGender,
         hairStyle: HairStyle,
-        skinTone: SkinTone
+        skinTone: SkinTone,
+        selectedMap: GameMap = GameMap.HAMILTON_OH
     ) {
         viewModelScope.launch {
             _localState.update { it.copy(isBusy = true, errorMessage = null) }
+            val activeMap = if (selectedMap.unlocked) selectedMap else GameMap.HAMILTON_OH
             val hostPlayer = PlayerState(
                 id = currentUserId,
                 name = currentDisplayName.ifBlank { "Host" }.take(20),
@@ -263,7 +266,7 @@ class MultiplayerViewModel(
                 skinTone = skinTone.name,
                 seatIndex = 0
             )
-            repository.createRoom(hostPlayer)
+            repository.createRoom(hostPlayer, activeMap)
                 .onSuccess { code ->
                     lastObservedTurnNumber = -1
                     _activeRoomCode.value = code
@@ -272,6 +275,19 @@ class MultiplayerViewModel(
                 .onFailure { e ->
                     _localState.update { it.copy(isBusy = false, errorMessage = e.localizedMessage ?: "Failed to create room") }
                 }
+        }
+    }
+
+    fun updateSelectedMap(room: GameRoom, map: GameMap) {
+        if (room.hostId != currentUserId || !map.unlocked) return
+        viewModelScope.launch {
+            repository.updateLobbyMap(
+                roomCode = room.roomCode,
+                selectedMap = map,
+                banner = "Host selected ${map.displayName}!"
+            ).onFailure { e ->
+                _localState.update { it.copy(errorMessage = e.localizedMessage ?: "Failed to update map") }
+            }
         }
     }
 
@@ -614,7 +630,14 @@ class MultiplayerViewModel(
         if (active.id != currentUserId) return
         val (updated, msg) = GameEngine.applyCareerChoice(active, career)
         SoundEffects.playMilestoneFanfare()
-        finishHumanDecision(room, updated, msg, confetti = true)
+        val cutscene = EventCutsceneData(
+            id = nextCutsceneId++,
+            category = CutsceneCategory.CAREER_PICK,
+            title = career.title,
+            subtitle = "New career salary: ${GameEngine.formatMoney(career.salary)} every Payday!",
+            cashDelta = career.salary
+        )
+        finishHumanDecisionWithCutscene(room, updated, msg, confetti = true, cutscene = cutscene)
     }
 
     fun resolveMarriageSpin(room: GameRoom, giftSpin: Int) {
@@ -636,8 +659,20 @@ class MultiplayerViewModel(
         val active = room.players.getOrNull(room.currentTurnIndex) ?: return
         if (active.id != currentUserId) return
         val (updated, msg) = GameEngine.applyHousePurchase(active, house)
-        if (house != null) SoundEffects.playMilestoneFanfare() else SoundEffects.playButtonClick()
-        finishHumanDecision(room, updated, msg, confetti = house != null)
+        if (house != null) {
+            SoundEffects.playMilestoneFanfare()
+            val cutscene = EventCutsceneData(
+                id = nextCutsceneId++,
+                category = CutsceneCategory.BUY_HOUSE,
+                title = "Home Purchased: ${house.name}",
+                subtitle = "Property value: ${GameEngine.formatMoney(house.resaleValue)} (${house.tagline})",
+                cashDelta = -house.cost
+            )
+            finishHumanDecisionWithCutscene(room, updated, msg, confetti = true, cutscene = cutscene)
+        } else {
+            SoundEffects.playButtonClick()
+            finishHumanDecision(room, updated, msg, confetti = false)
+        }
     }
 
     fun resolveFamilySpin(room: GameRoom, spin: Int) {

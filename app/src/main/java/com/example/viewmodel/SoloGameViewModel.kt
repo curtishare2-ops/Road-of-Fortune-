@@ -12,6 +12,7 @@ import com.example.model.CareerOption
 import com.example.model.CutsceneCategory
 import com.example.model.DriverGender
 import com.example.model.EventCutsceneData
+import com.example.model.GameMap
 import com.example.model.HairStyle
 import com.example.model.HouseOption
 import com.example.model.PathChoice
@@ -31,11 +32,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
 data class SoloGameUiState(
+    val selectedMap: GameMap = GameMap.HAMILTON_OH,
     val players: List<PlayerState> = emptyList(),
     val currentTurnIndex: Int = 0,
     val turnNumber: Int = 1,
     val lastSpin: Int = 0,
-    val lastActionBanner: String = "Welcome to Road of Fortune! Choose your path to begin.",
+    val lastActionBanner: String = "Welcome to Hamilton, Ohio! Choose your path to begin.",
     val logs: List<String> = emptyList(),
     val pendingDecision: PendingDecision? = null,
     val activeCutscene: EventCutsceneData? = null,
@@ -79,7 +81,8 @@ class SoloGameViewModel : ViewModel() {
         hairStyle: HairStyle,
         skinTone: SkinTone,
         botPersonalities: List<BotPersonality>,
-        fastBotSpeed: Boolean
+        fastBotSpeed: Boolean,
+        selectedMap: GameMap = GameMap.HAMILTON_OH
     ) {
         botTurnJob?.cancel()
         pendingAdvanceAfterCutscene = false
@@ -124,13 +127,15 @@ class SoloGameViewModel : ViewModel() {
             )
         }
 
+        val activeMap = if (selectedMap.unlocked) selectedMap else GameMap.HAMILTON_OH
         _uiState.value = SoloGameUiState(
+            selectedMap = activeMap,
             players = players,
             currentTurnIndex = 0,
             turnNumber = 1,
             lastSpin = 0,
-            lastActionBanner = "$safeName's turn! Pick College or Career to hit the road.",
-            logs = listOf("Match started with ${players.size} players!"),
+            lastActionBanner = "$safeName's turn in ${activeMap.displayName}! Pick College or Career.",
+            logs = listOf("Match started in ${activeMap.displayName} with ${players.size} players!"),
             pendingDecision = PendingDecision.ChooseStartPath,
             fastBotSpeed = fastBotSpeed,
             isMuted = SoundEffects.isMuted,
@@ -337,7 +342,14 @@ class SoloGameViewModel : ViewModel() {
         val active = _uiState.value.activePlayer ?: return
         val (updated, msg) = GameEngine.applyCareerChoice(active, career)
         SoundEffects.playMilestoneFanfare()
-        commitDecisionAndAdvanceTurn(updated, msg, triggerConfetti = true)
+        val cutscene = EventCutsceneData(
+            id = nextCutsceneId++,
+            category = CutsceneCategory.CAREER_PICK,
+            title = career.title,
+            subtitle = "New career salary: ${GameEngine.formatMoney(career.salary)} every Payday!",
+            cashDelta = career.salary
+        )
+        commitDecisionWithCutscene(updated, msg, triggerConfetti = true, cutscene = cutscene)
     }
 
     fun resolveMarriageSpin(giftSpin: Int) {
@@ -358,8 +370,20 @@ class SoloGameViewModel : ViewModel() {
     fun resolveHousePurchase(house: HouseOption?) {
         val active = _uiState.value.activePlayer ?: return
         val (updated, msg) = GameEngine.applyHousePurchase(active, house)
-        if (house != null) SoundEffects.playMilestoneFanfare() else SoundEffects.playButtonClick()
-        commitDecisionAndAdvanceTurn(updated, msg, triggerConfetti = house != null)
+        if (house != null) {
+            SoundEffects.playMilestoneFanfare()
+            val cutscene = EventCutsceneData(
+                id = nextCutsceneId++,
+                category = CutsceneCategory.BUY_HOUSE,
+                title = "Home Purchased: ${house.name}",
+                subtitle = "Property value: ${GameEngine.formatMoney(house.resaleValue)} (${house.tagline})",
+                cashDelta = -house.cost
+            )
+            commitDecisionWithCutscene(updated, msg, triggerConfetti = true, cutscene = cutscene)
+        } else {
+            SoundEffects.playButtonClick()
+            commitDecisionAndAdvanceTurn(updated, msg, triggerConfetti = false)
+        }
     }
 
     fun resolveFamilySpin(spin: Int) {

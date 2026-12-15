@@ -29,7 +29,9 @@ object GameEngine {
         return when {
             "car" in text || "tune-up" in text || "speeding" in text || "repair" in text || "tire" in text ->
                 CutsceneCategory.CAR_REPAIR
-            "tax" in text || "loan" in text || "bill" in text || "medical" in text ->
+            "medical" in text || "dental" in text || "root canal" in text || "hospital" in text || "clinic" in text ->
+                CutsceneCategory.MEDICAL
+            "tax" in text || "loan" in text || "bill" in text ->
                 CutsceneCategory.TAX_OR_LOAN
             card.isGood && card.cashDelta >= 35_000 ->
                 CutsceneCategory.PAYDAY_GOLD

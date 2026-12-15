@@ -47,8 +47,10 @@ import androidx.compose.ui.unit.dp
 import com.example.model.BotPersonality
 import com.example.model.CarColor
 import com.example.model.DriverGender
+import com.example.model.GameMap
 import com.example.model.HairStyle
 import com.example.model.SkinTone
+import com.example.ui.components.MapSelectorCard
 import com.example.ui.components.TokenCustomizer
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,7 +64,8 @@ fun SoloSetupScreen(
         hairStyle: HairStyle,
         skinTone: SkinTone,
         bots: List<BotPersonality>,
-        fastBotSpeed: Boolean
+        fastBotSpeed: Boolean,
+        selectedMap: GameMap
     ) -> Unit
 ) {
     BackHandler { onBack() }
@@ -74,6 +77,7 @@ fun SoloSetupScreen(
     var skin by remember { mutableStateOf(SkinTone.WARM) }
     var botCount by remember { mutableIntStateOf(2) }
     var fastBotSpeed by remember { mutableStateOf(false) }
+    var selectedMap by remember { mutableStateOf(GameMap.HAMILTON_OH) }
 
     val botPersonalities = remember {
         mutableStateListOf(
@@ -130,6 +134,13 @@ fun SoloSetupScreen(
                     onGenderSelected = { gender = it },
                     onHairSelected = { hair = it },
                     onSkinSelected = { skin = it }
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                MapSelectorCard(
+                    selectedMap = selectedMap,
+                    onMapSelected = { selectedMap = it }
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -221,7 +232,8 @@ fun SoloSetupScreen(
                             hair,
                             skin,
                             botPersonalities.take(botCount),
-                            fastBotSpeed
+                            fastBotSpeed,
+                            selectedMap
                         )
                     },
                     modifier = Modifier

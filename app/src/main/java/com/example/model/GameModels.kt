@@ -81,13 +81,55 @@ enum class PathChoice {
     }
 }
 
+enum class GameMap(
+    val displayName: String,
+    val subtitle: String,
+    val unlocked: Boolean,
+    val badgeText: String,
+    val accentColorHex: Long
+) {
+    HAMILTON_OH(
+        displayName = "Hamilton, Ohio",
+        subtitle = "Butler County Courthouse • Great Miami River • High St. Strip",
+        unlocked = true,
+        badgeText = "ACTIVE MAP",
+        accentColorHex = 0xFF2563EB
+    ),
+    NEW_YORK(
+        displayName = "New York Skyline",
+        subtitle = "Midtown avenues, Central Park & suspension bridge",
+        unlocked = false,
+        badgeText = "COMING SOON",
+        accentColorHex = 0xFF0EA5E9
+    ),
+    TOKYO_METRO(
+        displayName = "Tokyo Metro",
+        subtitle = "Neon crossings, shrine gardens & harbor towers",
+        unlocked = false,
+        badgeText = "COMING SOON",
+        accentColorHex = 0xFFEC4899
+    ),
+    COASTAL_RESORT(
+        displayName = "Coastal Resort",
+        subtitle = "Oceanfront boardwalk, marinas & palm estates",
+        unlocked = false,
+        badgeText = "COMING SOON",
+        accentColorHex = 0xFF10B981
+    );
+
+    companion object {
+        fun fromRaw(raw: String?): GameMap =
+            entries.firstOrNull { it.name == raw } ?: HAMILTON_OH
+    }
+}
+
 enum class LifeStage(val label: String) {
-    COLLEGE_DISTRICT("College District"),
-    STARTER_SUBURBS("Starter Suburbs"),
-    DOWNTOWN_CAREER("Downtown Career"),
-    FAMILY_VALLEY("Family Valley"),
-    COASTLINE_STRIP("Coastline Strip"),
-    GOLDEN_YEARS("Golden Years")
+    COLLEGE_DISTRICT("West Side & Miami"),
+    STARTER_SUBURBS("Highland Suburbs"),
+    DOWNTOWN_CAREER("Courthouse & High St."),
+    FAMILY_VALLEY("Great Miami Valley"),
+    COASTLINE_STRIP("Hamilton Plaza Strip"),
+    GOLDEN_YEARS("Lindenwald Estates")
 }
 
 enum class TileType(val badge: String) {
@@ -266,6 +308,7 @@ data class GameRoom(
     val roomCode: String = "",
     val hostId: String = "",
     val status: String = RoomStatus.WAITING.name,
+    val selectedMap: String = GameMap.HAMILTON_OH.name,
     val memberUids: List<String> = emptyList(),
     val players: List<PlayerState> = emptyList(),
     val currentTurnIndex: Int = 0,
@@ -277,6 +320,7 @@ data class GameRoom(
     val updatedAt: Timestamp? = null
 ) {
     val statusEnum: RoomStatus get() = RoomStatus.fromRaw(status)
+    val selectedMapEnum: GameMap get() = GameMap.fromRaw(selectedMap)
 
     companion object {
         @Suppress("UNCHECKED_CAST")
@@ -288,6 +332,7 @@ data class GameRoom(
                 roomCode = data["roomCode"] as? String ?: roomCode,
                 hostId = data["hostId"] as? String ?: "",
                 status = data["status"] as? String ?: RoomStatus.WAITING.name,
+                selectedMap = GameMap.fromRaw(data["selectedMap"] as? String).name,
                 memberUids = rawMembers,
                 players = rawPlayers.map { PlayerState.fromMap(it) },
                 currentTurnIndex = (data["currentTurnIndex"] as? Number)?.toInt() ?: 0,
@@ -329,6 +374,9 @@ enum class CutsceneCategory {
     PAYDAY_GOLD,
     TAX_OR_LOAN,
     CAR_REPAIR,
+    MEDICAL,
+    BUY_HOUSE,
+    CAREER_PICK,
     MARRIAGE,
     FAMILY_KID,
     FAMILY_PET,

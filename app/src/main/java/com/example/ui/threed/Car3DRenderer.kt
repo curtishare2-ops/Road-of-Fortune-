@@ -6,9 +6,13 @@ import androidx.compose.ui.graphics.toArgb
 import com.example.model.DriverGender
 import com.example.model.HairStyle
 import com.example.model.PlayerState
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+
+private const val CAR_DEPTH_BIAS = -8.0f
+private const val CAR_TRIM_BIAS = -8.5f
+private const val CAR_GLASS_BIAS = -9.2f
+private const val CAR_HALO_BIAS = -9.6f
 
 fun Scene3DCollector.emitCar3D(
     worldPos: Vec3,
@@ -18,6 +22,7 @@ fun Scene3DCollector.emitCar3D(
     bounceY: Float,
     isHighlighted: Boolean,
     rollRad: Float = 0f,
+    steerRad: Float = 0f,
     animTimeSec: Float = 0f,
     playerSeed: Int = 0
 ) {
@@ -42,152 +47,188 @@ fun Scene3DCollector.emitCar3D(
     val gender = player.driverGenderEnum
 
     // Soft layered ground shadow
-    emitShadow3D(worldPos.x + 5f, worldPos.y + 1.0f, worldPos.z + 5f, 24f, 28f, alpha = 0.28f)
+    emitShadow3D(worldPos.x + 5f, worldPos.y + 1.0f, worldPos.z + 5f, 25f, 29f, alpha = 0.28f)
 
     // Golden spotlight beacon + bloom halo underneath active player's car
     if (isHighlighted) {
         emitBloomHalo3D(
-            worldPos = Vec3(worldPos.x, worldPos.y + 4f, worldPos.z),
-            worldRadius = 38f,
+            worldPos = Vec3(worldPos.x, worldPos.y + 3.5f, worldPos.z),
+            worldRadius = 40f,
             glowColor = Color(0xFFFACC15),
-            alpha = 0.28f,
-            depthBias = 1.5f
+            alpha = 0.30f,
+            depthBias = 0.5f
         )
         emitOctagonPrism3D(
             center = Vec3(worldPos.x, worldPos.y + 1.5f, worldPos.z),
-            radius = 32f,
+            radius = 33f,
             height = 2.0f,
             topColor = Color(0xFFFACC15),
             sideColor = Color(0xFFEAB308),
             rimColor = Color.White,
-            rimStrokeWidth = 2.0f
+            rimStrokeWidth = 2.0f,
+            depthBias = -1.2f
         )
     }
 
-    // 1. Four True 8-Sided 3D Spinning Alloy Wheels & Rubber Tires
+    // 1. Four Sculpted 8-Sided 3D Alloy Wheels with Brake Calipers & Front-Wheel Steering
     val wheelOffsets = listOf(
-        Triple(-14.6f, 13.8f, false),
-        Triple(14.6f, 13.8f, true),
-        Triple(-14.6f, -13.8f, false),
-        Triple(14.6f, -13.8f, true)
+        Triple(-14.8f, 13.8f, false),
+        Triple(14.8f, 13.8f, true),
+        Triple(-14.8f, -13.8f, false),
+        Triple(14.8f, -13.8f, true)
     )
     wheelOffsets.forEach { (wx, wz, isRight) ->
+        val frontSteer = if (wz > 0f) steerRad else 0f
         emitWheel3D(
-            center = pt(wx, 5.6f, wz),
-            radius = 6.0f,
-            width = 4.4f,
+            center = pt(wx, 5.8f, wz),
+            radius = 6.2f,
+            width = 4.6f,
             yawRad = yawRad,
             wheelSpinRad = wheelSpinRad,
             tireColor = Color(0xFF0F172A),
-            rimColor = Color(0xFFE2E8F0),
+            rimColor = Color(0xFFF1F5F9),
             isRightSide = isRight,
-            rollRad = rollRad
+            rollRad = rollRad,
+            steerRad = frontSteer,
+            depthBias = CAR_DEPTH_BIAS
         )
     }
 
-    // 2. Sculpted Glossy Clearcoat 3D Convertible Body
-    // Lower chassis & rocker skirts
+    // 2. Sculpted Glossy Clearcoat Sports Convertible Body
+    // Lower chassis floor & aerodynamic side rocker skirts
     emitBox3D(
         center = pt(0f, 7.6f, 0f),
-        sizeX = 27.2f,
+        sizeX = 27.6f,
         sizeY = 4.4f,
-        sizeZ = 44.0f,
+        sizeZ = 45.2f,
         yawRad = yawRad,
         baseColor = carColor.darkShade,
         topColor = carColor.primaryColor,
+        depthBias = CAR_DEPTH_BIAS,
         rollRad = rollRad
     )
-    // Flared wheel-arch fenders
-    listOf(-13.2f to 13.8f, 13.2f to 13.8f, -13.2f to -13.8f, 13.2f to -13.8f).forEach { (fx, fz) ->
+    // Sculpted flared wheel-arch fenders + rounded bevel shoulders
+    listOf(-13.4f to 13.8f, 13.4f to 13.8f, -13.4f to -13.8f, 13.4f to -13.8f).forEach { (fx, fz) ->
         emitBox3D(
-            center = pt(fx, 10.6f, fz),
-            sizeX = 3.2f,
-            sizeY = 4.2f,
-            sizeZ = 12.6f,
+            center = pt(fx, 10.8f, fz),
+            sizeX = 3.4f,
+            sizeY = 4.4f,
+            sizeZ = 13.0f,
             yawRad = yawRad,
             baseColor = carColor.primaryColor,
             topColor = carColor.accentColor,
+            depthBias = CAR_DEPTH_BIAS,
+            rollRad = rollRad
+        )
+        emitBox3D(
+            center = pt(fx * 0.96f, 13.1f, fz),
+            sizeX = 2.6f,
+            sizeY = 1.4f,
+            sizeZ = 10.6f,
+            yawRad = yawRad,
+            baseColor = carColor.accentColor,
+            topColor = Color.White,
+            depthBias = CAR_TRIM_BIAS,
             rollRad = rollRad
         )
     }
 
-    // Sculpted Two-Tier Sloped Front Hood (+Z) + Nose Cone
+    // Sculpted Two-Tier Sloped Front Hood (+Z) + Aerodynamic Nose Cone
     emitBox3D(
         center = pt(0f, 11.8f, 14.2f),
         sizeX = 25.8f,
         sizeY = 6.8f,
-        sizeZ = 13.6f,
+        sizeZ = 13.8f,
         yawRad = yawRad,
         baseColor = carColor.primaryColor,
         topColor = carColor.accentColor,
+        depthBias = CAR_DEPTH_BIAS,
         rollRad = rollRad
     )
     emitBox3D(
-        center = pt(0f, 10.6f, 20.6f),
-        sizeX = 23.6f,
-        sizeY = 5.2f,
-        sizeZ = 4.2f,
+        center = pt(0f, 10.4f, 20.8f),
+        sizeX = 23.8f,
+        sizeY = 5.0f,
+        sizeZ = 4.6f,
         yawRad = yawRad,
         baseColor = carColor.primaryColor,
         topColor = carColor.accentColor,
+        depthBias = CAR_DEPTH_BIAS,
         rollRad = rollRad
     )
-    // Twin Glossy White Racing & Clearcoat Specular Strips
-    emitBox3D(pt(-3.3f, 15.5f, 14.5f), 2.3f, 0.7f, 12.2f, yawRad, Color.White, Color.White, rollRad = rollRad)
-    emitBox3D(pt(3.3f, 15.5f, 14.5f), 2.3f, 0.7f, 12.2f, yawRad, Color.White, Color.White, rollRad = rollRad)
-    emitBox3D(pt(-10.8f, 15.4f, 14.2f), 1.5f, 0.6f, 11.8f, yawRad, Color.White.copy(alpha = 0.8f), Color.White, rollRad = rollRad)
+    // Twin Glossy White Racing & Specular Clearcoat Hood Stripes
+    emitBox3D(pt(-3.2f, 15.5f, 14.6f), 2.2f, 0.7f, 12.6f, yawRad, Color.White, Color.White, depthBias = CAR_TRIM_BIAS, rollRad = rollRad)
+    emitBox3D(pt(3.2f, 15.5f, 14.6f), 2.2f, 0.7f, 12.6f, yawRad, Color.White, Color.White, depthBias = CAR_TRIM_BIAS, rollRad = rollRad)
+    emitBox3D(pt(-10.8f, 15.4f, 14.2f), 1.4f, 0.6f, 11.6f, yawRad, Color.White.copy(alpha = 0.82f), Color.White, depthBias = CAR_TRIM_BIAS, rollRad = rollRad)
 
-    // Metallic Chrome Front Bumper + Grille + Glowing Headlights with Bloom Halos
-    emitBox3D(pt(0f, 7.6f, 23.2f), 24.4f, 2.4f, 2.0f, yawRad, Color(0xFFCBD5E1), Color.White, rollRad = rollRad)
-    emitBox3D(pt(0f, 10.0f, 22.8f), 11.4f, 2.8f, 1.0f, yawRad, Color(0xFFE2E8F0), Color.White, rollRad = rollRad)
+    // Front Splitter, Chrome Bumper & Recessed Multi-Slat Grille + Glowing LED Headlights
+    emitBox3D(pt(0f, 5.6f, 23.8f), 25.4f, 1.4f, 2.8f, yawRad, Color(0xFF1E293B), Color(0xFF334155), depthBias = CAR_DEPTH_BIAS, rollRad = rollRad)
+    emitBox3D(pt(0f, 7.6f, 23.5f), 24.4f, 2.2f, 2.0f, yawRad, Color(0xFFCBD5E1), Color.White, depthBias = CAR_TRIM_BIAS, rollRad = rollRad)
+    // Recessed grille frame + 3 horizontal chrome slats
+    emitBox3D(pt(0f, 10.0f, 23.0f), 12.2f, 3.0f, 1.1f, yawRad, Color(0xFF0F172A), Color(0xFF1E293B), depthBias = CAR_TRIM_BIAS, rollRad = rollRad)
+    listOf(9.1f, 10.0f, 10.9f).forEach { gy ->
+        emitBox3D(pt(0f, gy, 23.5f), 11.2f, 0.45f, 0.5f, yawRad, Color(0xFFE2E8F0), Color.White, depthBias = CAR_GLASS_BIAS, rollRad = rollRad)
+    }
     listOf(-8.2f, 8.2f).forEach { hx ->
-        val hlPos = pt(hx, 11.0f, 22.8f)
-        emitDomeOrSphere3D(hlPos, 2.4f, 1.8f, 1.4f, yawRad, Color(0xFFFEF9C3), rings = 2, sectors = 6, ambient = 0.85f)
-        emitBloomHalo3D(hlPos, 9.5f, Color(0xFFFEF08A), alpha = 0.38f, depthBias = -2.2f)
+        val hlPos = pt(hx, 11.2f, 23.1f)
+        emitDomeOrSphere3D(hlPos, 2.5f, 1.9f, 1.4f, yawRad, Color(0xFFFEF9C3), rings = 2, sectors = 6, ambient = 0.90f, depthBias = CAR_TRIM_BIAS)
+        emitBloomHalo3D(hlPos, 10.0f, Color(0xFFFEF08A), alpha = 0.40f, depthBias = CAR_HALO_BIAS)
     }
 
-    // Left & Right Side Doors + Chrome Side Mirrors & Handles
-    listOf(-11.8f, 11.8f).forEach { dx ->
+    // Left & Right Side Doors, Aero Mirrors, Chrome Handles
+    listOf(-12.0f, 12.0f).forEach { dx ->
         emitBox3D(
             center = pt(dx, 12.0f, -1.8f),
             sizeX = 3.2f,
             sizeY = 7.2f,
-            sizeZ = 19.2f,
+            sizeZ = 19.4f,
             yawRad = yawRad,
             baseColor = carColor.primaryColor,
             topColor = carColor.accentColor,
+            depthBias = CAR_DEPTH_BIAS,
             rollRad = rollRad
         )
-        val mirrorSign = if (dx > 0f) 2.2f else -2.2f
-        emitBox3D(pt(dx + mirrorSign, 15.8f, 6.2f), 2.2f, 1.6f, 2.2f, yawRad, Color(0xFFE2E8F0), Color.White, rollRad = rollRad)
-        emitBox3D(pt(dx + if (dx > 0f) 1.7f else -1.7f, 13.8f, -1.6f), 0.7f, 0.9f, 3.2f, yawRad, Color(0xFFF1F5F9), Color.White, rollRad = rollRad)
+        val mirrorSign = if (dx > 0f) 2.3f else -2.3f
+        emitBox3D(pt(dx + mirrorSign, 15.9f, 6.2f), 2.3f, 1.6f, 2.2f, yawRad, Color(0xFFE2E8F0), Color.White, depthBias = CAR_TRIM_BIAS, rollRad = rollRad)
+        emitBox3D(pt(dx + if (dx > 0f) 1.7f else -1.7f, 13.8f, -1.6f), 0.7f, 0.9f, 3.2f, yawRad, Color(0xFFF1F5F9), Color.White, depthBias = CAR_TRIM_BIAS, rollRad = rollRad)
     }
 
-    // Swept Rear Trunk Deck (-Z) + Chrome Bumper + Ruby Taillights w/ Bloom
+    // Swept Rear Trunk Deck (-Z), Spoiler Lip, Dual Chrome Exhausts & Ruby Taillights w/ Bloom
     emitBox3D(
-        center = pt(0f, 12.4f, -16.6f),
+        center = pt(0f, 12.4f, -16.8f),
         sizeX = 25.8f,
         sizeY = 7.8f,
-        sizeZ = 10.6f,
+        sizeZ = 10.8f,
         yawRad = yawRad,
         baseColor = carColor.primaryColor,
         topColor = carColor.accentColor,
+        depthBias = CAR_DEPTH_BIAS,
         rollRad = rollRad
     )
-    emitBox3D(pt(0f, 16.5f, -16.6f), 16.4f, 0.6f, 3.2f, yawRad, Color.White.copy(alpha = 0.78f), Color.White, rollRad = rollRad)
-    emitBox3D(pt(0f, 7.8f, -22.8f), 24.4f, 2.4f, 2.0f, yawRad, Color(0xFFCBD5E1), Color.White, rollRad = rollRad)
+    emitBox3D(pt(0f, 16.7f, -20.8f), 23.8f, 1.4f, 2.6f, yawRad, carColor.darkShade, carColor.accentColor, depthBias = CAR_TRIM_BIAS, rollRad = rollRad)
+    emitBox3D(pt(0f, 7.8f, -23.0f), 24.4f, 2.4f, 2.0f, yawRad, Color(0xFFCBD5E1), Color.White, depthBias = CAR_TRIM_BIAS, rollRad = rollRad)
+    // Dual chrome exhaust tips
+    listOf(-6.4f, 6.4f).forEach { ex ->
+        emitCylinder3D(pt(ex, 6.0f, -23.4f), 1.4f, 1.4f, 1.8f, yawRad, sides = 6, baseColor = Color(0xFFCBD5E1), topColor = Color.White, depthBias = CAR_TRIM_BIAS)
+    }
     listOf(-8.2f, 8.2f).forEach { tx ->
-        val tlPos = pt(tx, 12.4f, -22.0f)
-        emitBox3D(tlPos, 4.8f, 2.6f, 1.2f, yawRad, Color(0xFFF43F5E), Color(0xFFFDA4AF), rollRad = rollRad)
-        emitBloomHalo3D(tlPos, 7.5f, Color(0xFFFB7185), alpha = 0.28f, depthBias = -2.2f)
+        val tlPos = pt(tx, 12.4f, -22.2f)
+        emitBox3D(tlPos, 5.0f, 2.6f, 1.3f, yawRad, Color(0xFFF43F5E), Color(0xFFFDA4AF), depthBias = CAR_TRIM_BIAS, rollRad = rollRad)
+        emitBloomHalo3D(tlPos, 8.0f, Color(0xFFFB7185), alpha = 0.30f, depthBias = CAR_HALO_BIAS)
     }
 
-    // 3. Plush Leather Interior Cabin, Dashboard, Steering Wheel & Backseat Sockets
-    emitBox3D(pt(0f, 9.8f, -2.0f), 20.4f, 2.0f, 18.8f, yawRad, Color(0xFF334155), Color(0xFF475569), rollRad = rollRad)
-    emitBox3D(pt(-5.0f, 11.4f, 1.5f), 7.4f, 2.8f, 6.6f, yawRad, Color(0xFFFEF3C7), Color(0xFFFFFBEB), rollRad = rollRad)
-    emitBox3D(pt(5.0f, 11.4f, 1.5f), 7.4f, 2.8f, 6.6f, yawRad, Color(0xFFFEF3C7), Color(0xFFFFFBEB), rollRad = rollRad)
-    emitBox3D(pt(0f, 11.6f, -7.8f), 18.8f, 3.2f, 6.8f, yawRad, Color(0xFFFDE68A), Color(0xFFFEF3C7), rollRad = rollRad)
+    // 3. Two-Tone Plush Leather Interior Cabin, Center Console, Dashboard & Turning Steering Wheel
+    emitBox3D(pt(0f, 9.8f, -2.0f), 20.6f, 2.0f, 19.0f, yawRad, Color(0xFF1E293B), Color(0xFF334155), depthBias = CAR_DEPTH_BIAS, rollRad = rollRad)
+    // Center console divider
+    emitBox3D(pt(0f, 11.4f, -0.5f), 2.2f, 2.6f, 11.5f, yawRad, Color(0xFF334155), Color(0xFF475569), depthBias = CAR_DEPTH_BIAS, rollRad = rollRad)
+    // Cream-leather bolsters + warm tan seat backs
+    emitBox3D(pt(-5.0f, 11.4f, 1.5f), 7.4f, 2.8f, 6.6f, yawRad, Color(0xFFFEF3C7), Color(0xFFFFFBEB), depthBias = CAR_DEPTH_BIAS, rollRad = rollRad)
+    emitBox3D(pt(5.0f, 11.4f, 1.5f), 7.4f, 2.8f, 6.6f, yawRad, Color(0xFFFEF3C7), Color(0xFFFFFBEB), depthBias = CAR_DEPTH_BIAS, rollRad = rollRad)
+    emitBox3D(pt(-5.0f, 13.8f, -2.0f), 6.8f, 4.4f, 2.0f, yawRad, Color(0xFFFDE68A), Color(0xFFFEF3C7), depthBias = CAR_DEPTH_BIAS, rollRad = rollRad)
+    emitBox3D(pt(5.0f, 13.8f, -2.0f), 6.8f, 4.4f, 2.0f, yawRad, Color(0xFFFDE68A), Color(0xFFFEF3C7), depthBias = CAR_DEPTH_BIAS, rollRad = rollRad)
+    emitBox3D(pt(0f, 11.6f, -7.8f), 18.8f, 3.2f, 6.8f, yawRad, Color(0xFFFDE68A), Color(0xFFFEF3C7), depthBias = CAR_DEPTH_BIAS, rollRad = rollRad)
 
+    // Backseat empty peg sockets
     listOf(-5.6f, 0f, 5.6f).forEach { sx ->
         emitCylinder3D(
             baseCenter = pt(sx, 13.1f, -7.8f),
@@ -196,17 +237,29 @@ fun Scene3DCollector.emitCar3D(
             height = 0.7f,
             sides = 6,
             baseColor = Color(0xFF94A3B8),
-            topColor = Color(0xFF64748B)
+            topColor = Color(0xFF64748B),
+            depthBias = CAR_TRIM_BIAS
         )
     }
 
-    // Dashboard + Steering Wheel
-    emitBox3D(pt(-5.0f, 16.5f, 6.4f), 5.2f, 3.0f, 1.6f, yawRad, Color(0xFF1E293B), Color(0xFF334155), rollRad = rollRad)
-    emitCylinder3D(pt(-5.0f, 15.8f, 5.1f), 2.4f, 2.4f, 1.0f, yawRad, sides = 8, baseColor = Color(0xFF0F172A), topColor = Color(0xFF475569))
+    // Dashboard cowl + Glowing cyan instrument screen + Steering wheel rotated with steerRad
+    emitBox3D(pt(0f, 16.0f, 6.6f), 18.6f, 2.8f, 2.2f, yawRad, Color(0xFF0F172A), Color(0xFF1E293B), depthBias = CAR_TRIM_BIAS, rollRad = rollRad)
+    emitBox3D(pt(-5.0f, 16.7f, 5.5f), 4.6f, 1.8f, 0.7f, yawRad, Color(0xFF38BDF8), Color(0xFFBAE6FD), depthBias = CAR_GLASS_BIAS, rollRad = rollRad)
+    emitCylinder3D(
+        baseCenter = pt(-5.0f, 15.8f, 4.8f),
+        bottomRadius = 2.6f,
+        topRadius = 2.6f,
+        height = 1.0f,
+        yawRad = yawRad + steerRad * 2.2f,
+        sides = 8,
+        baseColor = Color(0xFF0F172A),
+        topColor = Color(0xFFCBD5E1),
+        depthBias = CAR_TRIM_BIAS
+    )
 
     // 4. Animated 3D Driver Figure (Front-Left Seat)
     val idlePhase = playerSeed * 1.35f
-    val headIdleYaw = sin(animTimeSec * 2.1f + idlePhase) * 0.16f
+    val headIdleYaw = sin(animTimeSec * 2.1f + idlePhase) * 0.16f + steerRad * 0.45f
     val armBob = sin(animTimeSec * 3.0f + idlePhase) * 0.9f
     emitPersonPeg3D(
         basePos = pt(-5.0f, 12.8f, 1.2f),
@@ -277,26 +330,30 @@ fun Scene3DCollector.emitCar3D(
         }
     }
 
-    // 7. Framed Translucent Sky-Blue 3D Windshield + Metallic A-Pillars + Reflection Sheen
+    // 7. Chrome A-Pillars & Angled Tinted Sky-Blue 3D Windshield + Glass Reflection Sheen
     val wbl = pt(-10.8f, 15.6f, 7.6f)
     val wbr = pt(10.8f, 15.6f, 7.6f)
-    val wtr = pt(9.4f, 22.8f, 4.2f)
-    val wtl = pt(-9.4f, 22.8f, 4.2f)
+    val wtr = pt(9.4f, 23.0f, 4.0f)
+    val wtl = pt(-9.4f, 23.0f, 4.0f)
+    // Chrome windshield A-pillars + top header frame
+    emitBox3D(pt(-10.2f, 19.3f, 5.8f), 1.2f, 7.6f, 1.3f, yawRad, Color(0xFFCBD5E1), Color.White, depthBias = CAR_GLASS_BIAS, rollRad = rollRad)
+    emitBox3D(pt(10.2f, 19.3f, 5.8f), 1.2f, 7.6f, 1.3f, yawRad, Color(0xFFCBD5E1), Color.White, depthBias = CAR_GLASS_BIAS, rollRad = rollRad)
+    emitBox3D(pt(0f, 23.0f, 4.0f), 19.6f, 1.1f, 1.2f, yawRad, Color(0xFFE2E8F0), Color.White, depthBias = CAR_GLASS_BIAS, rollRad = rollRad)
     emitQuad(
         wbl, wbr, wtr, wtl,
         fillArgb = Color(0x8ABAE6FD).toArgb(),
         strokeArgb = Color(0xFFE2E8F0).toArgb(),
         strokeWidth = 2.0f,
-        depthBias = -1.5f
+        depthBias = CAR_GLASS_BIAS
     )
     // Specular glass highlight stripe
     emitQuad(
         pt(-6.0f, 16.0f, 7.4f),
         pt(-3.2f, 16.0f, 7.4f),
-        pt(-1.0f, 22.3f, 4.4f),
-        pt(-3.8f, 22.3f, 4.4f),
+        pt(-1.0f, 22.5f, 4.2f),
+        pt(-3.8f, 22.5f, 4.2f),
         fillArgb = Color(0x55FFFFFF).toArgb(),
-        depthBias = -1.8f
+        depthBias = CAR_HALO_BIAS
     )
 }
 
@@ -316,7 +373,6 @@ private fun Scene3DCollector.emitPersonPeg3D(
     val cosY = cos(yawRad)
     val sinY = sin(yawRad)
 
-    // Sculpted 3D Cylinder Torso
     emitCylinder3D(
         baseCenter = basePos,
         bottomRadius = 3.2f * scale,
@@ -325,9 +381,9 @@ private fun Scene3DCollector.emitPersonPeg3D(
         yawRad = yawRad,
         sides = 8,
         baseColor = shirtColor,
-        topColor = shirtColor
+        topColor = shirtColor,
+        depthBias = CAR_TRIM_BIAS
     )
-    // Animated Left & Right 3D Arms
     listOf(-3.3f to armBob, 3.3f to -armBob * 0.6f).forEach { (ax, bob) ->
         val armX = basePos.x + ax * scale * cosY + 1.1f * scale * sinY
         val armZ = basePos.z - ax * scale * sinY + 1.1f * scale * cosY
@@ -339,11 +395,11 @@ private fun Scene3DCollector.emitPersonPeg3D(
             yawRad = yawRad,
             sides = 6,
             baseColor = shirtColor,
-            topColor = skinColor
+            topColor = skinColor,
+            depthBias = CAR_TRIM_BIAS
         )
     }
 
-    // Smooth 3D Spherical Head
     val headCenter = Vec3(basePos.x, basePos.y + 10.2f * scale, basePos.z)
     emitDomeOrSphere3D(
         center = headCenter,
@@ -353,10 +409,10 @@ private fun Scene3DCollector.emitPersonPeg3D(
         yawRad = headYaw,
         color = skinColor,
         rings = 3,
-        sectors = 8
+        sectors = 8,
+        depthBias = CAR_TRIM_BIAS
     )
 
-    // Sculpted 3D Hair Crown
     emitDomeOrSphere3D(
         center = Vec3(basePos.x, basePos.y + 11.4f * scale, basePos.z - 0.3f * scale * cos(headYaw)),
         rx = 3.1f * scale,
@@ -365,7 +421,8 @@ private fun Scene3DCollector.emitPersonPeg3D(
         yawRad = headYaw,
         color = hairColor,
         rings = 2,
-        sectors = 8
+        sectors = 8,
+        depthBias = CAR_TRIM_BIAS
     )
 
     if (isFemale) {
@@ -381,7 +438,8 @@ private fun Scene3DCollector.emitPersonPeg3D(
             yawRad = headYaw,
             sides = 6,
             baseColor = hairColor,
-            topColor = hairColor
+            topColor = hairColor,
+            depthBias = CAR_TRIM_BIAS
         )
     } else if (isSpiky) {
         emitPyramidRoof3D(
@@ -391,7 +449,8 @@ private fun Scene3DCollector.emitPersonPeg3D(
             sizeZ = 4.4f * scale,
             yawRad = headYaw,
             roofColor = hairColor,
-            strokeColor = null
+            strokeColor = null,
+            depthBias = CAR_TRIM_BIAS
         )
     }
 }
@@ -411,34 +470,26 @@ private fun Scene3DCollector.emitPetPeg3D(
     )
 
     if (isCat) {
-        // Stylized 3D Ginger Kitty with pointed ears & curled swishing tail
         val furBody = Color(0xFFFB923C)
         val furLight = Color(0xFFFED7AA)
         val tailWag = sin(animTimeSec * 4.5f) * 1.4f
-        emitCylinder3D(offsetPt(0f, 0f, 0f), 2.3f, 2.0f, 4.6f, yawRad, 8, furBody, furLight)
-        emitDomeOrSphere3D(offsetPt(0f, 6.2f, 0.4f), 2.4f, 2.2f, 2.4f, yawRad, furLight, rings = 2, sectors = 8)
-        // Pointed 3D Cat Ears
-        emitPyramidRoof3D(offsetPt(-1.4f, 8.0f, 0.3f), 1.6f, 2.2f, 1.6f, yawRad, Color(0xFFEA580C))
-        emitPyramidRoof3D(offsetPt(1.4f, 8.0f, 0.3f), 1.6f, 2.2f, 1.6f, yawRad, Color(0xFFEA580C))
-        // Pink nose & bright eyes
-        emitBox3D(offsetPt(0f, 6.0f, 2.5f), 1.0f, 0.8f, 0.7f, yawRad, Color(0xFFF472B6))
-        // Curled Tail
-        emitCylinder3D(offsetPt(tailWag * 0.5f, 2.0f, -2.5f), 0.7f, 0.5f, 4.4f, yawRad, 6, furBody, furLight)
+        emitCylinder3D(offsetPt(0f, 0f, 0f), 2.3f, 2.0f, 4.6f, yawRad, 8, furBody, furLight, depthBias = CAR_TRIM_BIAS)
+        emitDomeOrSphere3D(offsetPt(0f, 6.2f, 0.4f), 2.4f, 2.2f, 2.4f, yawRad, furLight, rings = 2, sectors = 8, depthBias = CAR_TRIM_BIAS)
+        emitPyramidRoof3D(offsetPt(-1.4f, 8.0f, 0.3f), 1.6f, 2.2f, 1.6f, yawRad, Color(0xFFEA580C), depthBias = CAR_TRIM_BIAS)
+        emitPyramidRoof3D(offsetPt(1.4f, 8.0f, 0.3f), 1.6f, 2.2f, 1.6f, yawRad, Color(0xFFEA580C), depthBias = CAR_TRIM_BIAS)
+        emitBox3D(offsetPt(0f, 6.0f, 2.5f), 1.0f, 0.8f, 0.7f, yawRad, Color(0xFFF472B6), depthBias = CAR_TRIM_BIAS)
+        emitCylinder3D(offsetPt(tailWag * 0.5f, 2.0f, -2.5f), 0.7f, 0.5f, 4.4f, yawRad, 6, furBody, furLight, depthBias = CAR_TRIM_BIAS)
     } else {
-        // Stylized 3D Golden Pup with floppy ears, red collar & wagging tail
         val furBody = Color(0xFFF59E0B)
         val furLight = Color(0xFFFDE68A)
         val tailWag = sin(animTimeSec * 7.8f) * 1.8f
-        emitCylinder3D(offsetPt(0f, 0f, 0f), 2.5f, 2.2f, 4.8f, yawRad, 8, furBody, furLight)
-        // Red collar
-        emitCylinder3D(offsetPt(0f, 4.5f, 0.1f), 2.3f, 2.3f, 0.9f, yawRad, 8, Color(0xFFEF4444), Color(0xFFF87171))
-        // Rounded Pup Head + Snout + Floppy Ears
-        emitDomeOrSphere3D(offsetPt(0f, 6.6f, 0.5f), 2.6f, 2.4f, 2.6f, yawRad, furLight, rings = 2, sectors = 8)
-        emitBox3D(offsetPt(-2.6f, 5.8f, 0.3f), 1.2f, 3.4f, 2.0f, yawRad, Color(0xFFB45309))
-        emitBox3D(offsetPt(2.6f, 5.8f, 0.3f), 1.2f, 3.4f, 2.0f, yawRad, Color(0xFFB45309))
-        emitBox3D(offsetPt(0f, 6.0f, 2.8f), 1.8f, 1.4f, 1.2f, yawRad, Color(0xFF1E293B))
-        // Wagging Tail
-        emitCylinder3D(offsetPt(tailWag * 0.6f, 2.2f, -2.6f), 0.8f, 0.6f, 3.6f, yawRad, 6, furBody, furLight)
+        emitCylinder3D(offsetPt(0f, 0f, 0f), 2.5f, 2.2f, 4.8f, yawRad, 8, furBody, furLight, depthBias = CAR_TRIM_BIAS)
+        emitCylinder3D(offsetPt(0f, 4.5f, 0.1f), 2.3f, 2.3f, 0.9f, yawRad, 8, Color(0xFFEF4444), Color(0xFFF87171), depthBias = CAR_TRIM_BIAS)
+        emitDomeOrSphere3D(offsetPt(0f, 6.6f, 0.5f), 2.6f, 2.4f, 2.6f, yawRad, furLight, rings = 2, sectors = 8, depthBias = CAR_TRIM_BIAS)
+        emitBox3D(offsetPt(-2.6f, 5.8f, 0.3f), 1.2f, 3.4f, 2.0f, yawRad, Color(0xFFB45309), depthBias = CAR_TRIM_BIAS)
+        emitBox3D(offsetPt(2.6f, 5.8f, 0.3f), 1.2f, 3.4f, 2.0f, yawRad, Color(0xFFB45309), depthBias = CAR_TRIM_BIAS)
+        emitBox3D(offsetPt(0f, 6.0f, 2.8f), 1.8f, 1.4f, 1.2f, yawRad, Color(0xFF1E293B), depthBias = CAR_TRIM_BIAS)
+        emitCylinder3D(offsetPt(tailWag * 0.6f, 2.2f, -2.6f), 0.8f, 0.6f, 3.6f, yawRad, 6, furBody, furLight, depthBias = CAR_TRIM_BIAS)
     }
 }
 

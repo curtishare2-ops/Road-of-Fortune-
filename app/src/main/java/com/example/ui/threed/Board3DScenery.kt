@@ -25,6 +25,23 @@ object Board3DSceneryCache {
     val streetLamps: List<PropPlacement> by lazy { generateStreetLamps() }
     val roadsideProps: List<PropPlacement> by lazy { generateRoadsideProps() }
 
+    @Volatile
+    var isWarmedUp: Boolean = false
+        private set
+
+    fun warmUpStep(step: Int) {
+        when (step) {
+            0 -> tiles.size
+            1 -> trees.size
+            2 -> foliageAndFlowers.size
+            3 -> streetLamps.size
+            else -> {
+                roadsideProps.size
+                isWarmedUp = true
+            }
+        }
+    }
+
     private fun isClearOfRoad(x: Float, z: Float, minDist: Float): Boolean {
         val minSq = minDist * minDist
         for (i in tiles.indices) {
@@ -37,11 +54,20 @@ object Board3DSceneryCache {
     }
 
     private fun isClearOfLandmarks(x: Float, z: Float): Boolean {
-        if (hypot(x + 860f, z - 620f) < 155f) return false // University
-        if (hypot(x - 680f, z - 90f) < 175f) return false  // Downtown
-        if (hypot(x - 980f, z + 1040f) < 175f) return false // Retirement
-        if (hypot(x - 520f, z - 720f) < 130f) return false // Plaza
-        if (hypot(x - 420f, z - 120f) < 120f) return false // Hospital
+        if (hypot(x + 860f, z - 620f) < 155f) return false  // University
+        if (hypot(x + 450f, z - 800f) < 165f) return false  // Highland Elementary School
+        if (hypot(x - 660f, z - 75f) < 190f) return false   // Butler County Courthouse
+        if (hypot(x - 875f, z - 75f) < 145f) return false   // High St. Cinema & Towers
+        if (hypot(x - 465f, z - 115f) < 130f) return false  // Bank & Cafe
+        if (hypot(x - 330f, z - 60f) < 120f) return false   // Hospital
+        if (hypot(x + 120f, z + 265f) < 135f) return false  // Riverfront Park
+        if (hypot(x + 620f, z + 720f) < 150f) return false  // SuperMart
+        if (hypot(x - 510f, z + 845f) < 115f) return false  // Burger Arches
+        if (hypot(x - 795f, z + 825f) < 115f) return false  // Taco Campana
+        if (hypot(x - 130f, z + 1010f) < 105f) return false // 7-Cup Coffee
+        if (hypot(x + 310f, z + 980f) < 110f) return false  // Dunk-In Coffee
+        if (hypot(x - 420f, z + 975f) < 120f) return false  // BlueWater Car Wash
+        if (hypot(x - 980f, z + 1040f) < 175f) return false // Lindenwald Estates Clubhouse
         return true
     }
 
@@ -132,7 +158,8 @@ fun Scene3DCollector.emitWorld3D(
     emit3DRoadsideProps()
     emit3DStreetLamps()
     emit3DFoliageAndFlowers()
-    emit3DTrees()
+    emit3DTrees(animTimeSec)
+    emit3DClouds(animTimeSec)
 }
 
 private fun Scene3DCollector.emit3DTerrainGrid(stepCount: Int, animTimeSec: Float) {
@@ -382,7 +409,8 @@ private fun Scene3DCollector.emit3DRoadTiles(activeTileIndex: Int, animTimeSec: 
                 topColor = topColor,
                 sideColor = sideColor,
                 rimColor = if (isActive) Color(0xFFFACC15) else Color.White,
-                rimStrokeWidth = if (isActive) 2.8f + pulse else 1.6f
+                rimStrokeWidth = if (isActive) 2.8f + pulse else 1.6f,
+                depthBias = 4f
             )
             // Sculpted 3D tile emblem (no 2D flat text!)
             emitTileEmblem3D(tile.worldX, tile.worldY + 11f, tile.worldZ, tile.yawRad, tile.type, i, animTimeSec)
@@ -395,7 +423,8 @@ private fun Scene3DCollector.emit3DRoadTiles(activeTileIndex: Int, animTimeSec: 
                     topRadius = 2.0f,
                     height = 30f,
                     sides = 6,
-                    baseColor = Color(0xFFE2E8F0)
+                    baseColor = Color(0xFFE2E8F0),
+                    depthBias = 2f
                 )
                 emitOctagonPrism3D(
                     center = Vec3(tile.worldX, tile.worldY + 42f, tile.worldZ - 30f),
@@ -404,7 +433,8 @@ private fun Scene3DCollector.emit3DRoadTiles(activeTileIndex: Int, animTimeSec: 
                     topColor = Color(0xFFEF4444),
                     sideColor = Color(0xFFB91C1C),
                     rimColor = Color.White,
-                    rimStrokeWidth = 2.0f
+                    rimStrokeWidth = 2.0f,
+                    depthBias = 2f
                 )
             }
         } else {
@@ -423,7 +453,7 @@ private fun Scene3DCollector.emit3DRoadTiles(activeTileIndex: Int, animTimeSec: 
                 topColor = if (isActive) Color(0xFFFACC15) else Color.White,
                 strokeColor = if (isActive || isNearActive) glowBorder else null,
                 strokeWidth = if (isActive) 2.2f + pulse else 1.0f,
-                depthBias = 4f
+                depthBias = 6f
             )
             emitBox3D(
                 center = Vec3(tile.worldX, tile.worldY + 4.5f, tile.worldZ),
@@ -434,7 +464,8 @@ private fun Scene3DCollector.emit3DRoadTiles(activeTileIndex: Int, animTimeSec: 
                 baseColor = sideColor,
                 topColor = topColor,
                 strokeColor = glowBorder,
-                strokeWidth = if (isActive) 2.0f else 0.9f
+                strokeWidth = if (isActive) 2.0f else 0.9f,
+                depthBias = 4f
             )
             // Soft bloom halo + 3D emblems on special/active tiles
             if (isActive) {
@@ -443,7 +474,7 @@ private fun Scene3DCollector.emit3DRoadTiles(activeTileIndex: Int, animTimeSec: 
                     worldRadius = 36f + pulse * 6f,
                     glowColor = Color(0xFFFACC15),
                     alpha = 0.34f,
-                    depthBias = -1.5f
+                    depthBias = 1.5f
                 )
             }
             if (tile.type == TileType.PAYDAY) {
@@ -452,7 +483,7 @@ private fun Scene3DCollector.emit3DRoadTiles(activeTileIndex: Int, animTimeSec: 
                     worldRadius = 26f,
                     glowColor = Color(0xFFFDE047),
                     alpha = 0.25f,
-                    depthBias = -1.5f
+                    depthBias = 1.5f
                 )
             }
             if (tile.type != TileType.LIFE_EVENT || i % 2 == 0) {
@@ -541,11 +572,9 @@ private fun Scene3DCollector.emitTileEmblem3D(
 
 private fun Scene3DCollector.emit3DLandmarks(animTimeSec: Float) {
     emitUniversityCampus(-860f, 620f)
-    emitShoppingPlaza(520f, 720f)
-    emitGasStation(260f, 890f)
-    emitOfficeTowers(660f, 95f)
-    emitHospital(420f, 120f)
+    emitHamiltonCityLandmarks3D(animTimeSec)
 
+    // West Side & Lindenwald Craftsman/Colonial Neighborhood Homes
     emitSuburbanHouseWithFence(640f, 890f, Color(0xFFFEF3C7), Color(0xFFEF4444), scale = 1.0f)
     emitSuburbanHouseWithFence(240f, 640f, Color(0xFFDBEAFE), Color(0xFF2563EB), scale = 0.95f)
     emitSuburbanHouseWithFence(-120f, 760f, Color(0xFFFCE7F3), Color(0xFFEC4899), scale = 0.95f)
@@ -567,64 +596,22 @@ private fun Scene3DCollector.emitUniversityCampus(x: Float, z: Float) {
     if (!camera.isVisible(x, z, 280f)) return
     val baseY = RoadOfFortuneBoard.terrainHeight(x, z)
     emitShadow3D(x + 12f, baseY + 1f, z + 12f, 115f, 80f, 0.24f)
-    emitBox3D(Vec3(x, baseY + 26f, z), 150f, 52f, 84f, 0f, Color(0xFFB91C1C), Color(0xFFDC2626))
-    emitPyramidRoof3D(Vec3(x, baseY + 52f, z), 160f, 28f, 92f, 0f, Color(0xFF1E293B))
+    emitFacadeBuilding3D(
+        baseCenter = Vec3(x, baseY, z),
+        width = 150f,
+        height = 52f,
+        depth = 84f,
+        wallColor = Color(0xFFB91C1C),
+        trimColor = Color(0xFFF8FAFC),
+        windowColor = Color(0xFFBAE6FD),
+        cols = 5,
+        floors = 2,
+        gableRoofColor = Color(0xFF1E293B)
+    )
     emitBox3D(Vec3(x, baseY + 62f, z - 8f), 42f, 86f, 42f, 0f, Color(0xFFFEF3C7), Color.White)
-    // 3D Clock Dial & Golden Bell Dome
     emitCylinder3D(Vec3(x, baseY + 80f, z + 15f), 9f, 9f, 4f, sides = 8, baseColor = Color(0xFFFACC15), topColor = Color.White)
     emitPyramidRoof3D(Vec3(x, baseY + 105f, z - 8f), 48f, 38f, 48f, 0f, Color(0xFF2563EB))
     emitDomeOrSphere3D(Vec3(x, baseY + 145f, z - 8f), 7f, 7f, 7f, 0f, Color(0xFFFACC15), rings = 2, sectors = 6)
-}
-
-private fun Scene3DCollector.emitShoppingPlaza(x: Float, z: Float) {
-    if (!camera.isVisible(x, z, 260f)) return
-    val baseY = RoadOfFortuneBoard.terrainHeight(x, z)
-    emitShadow3D(x + 8f, baseY + 1f, z + 8f, 100f, 70f, 0.22f)
-    emitBox3D(Vec3(x, baseY + 22f, z), 140f, 44f, 70f, 0f, Color(0xFFF8FAFC), Color(0xFFE2E8F0))
-    val awnings = listOf(Color(0xFFEF4444), Color(0xFFFACC15), Color(0xFF0EA5E9), Color(0xFFEC4899))
-    awnings.forEachIndexed { idx, col ->
-        val ax = x - 48f + idx * 32f
-        emitBox3D(Vec3(ax, baseY + 18f, z + 38f), 28f, 8f, 14f, 0f, col, col)
-    }
-    // 3D Skylight Dome Crown
-    emitDomeOrSphere3D(Vec3(x, baseY + 46f, z), 32f, 18f, 22f, 0f, Color(0xFF38BDF8), rings = 2, sectors = 8)
-}
-
-private fun Scene3DCollector.emitGasStation(x: Float, z: Float) {
-    if (!camera.isVisible(x, z, 240f)) return
-    val baseY = RoadOfFortuneBoard.terrainHeight(x, z)
-    emitShadow3D(x + 8f, baseY + 1f, z + 8f, 85f, 60f, 0.22f)
-    emitBox3D(Vec3(x, baseY + 2f, z), 110f, 4f, 78f, 0f, Color(0xFFCBD5E1), Color(0xFFE2E8F0))
-    emitBox3D(Vec3(x - 28f, baseY + 18f, z - 16f), 44f, 32f, 34f, 0f, Color(0xFFF8FAFC), Color.White)
-    emitBox3D(Vec3(x + 18f, baseY + 34f, z + 8f), 64f, 7f, 44f, 0f, Color(0xFFEF4444), Color(0xFFFACC15))
-    emitCylinder3D(Vec3(x - 4f, baseY + 3f, z + 8f), 3.2f, 3.2f, 30f, sides = 6, baseColor = Color(0xFFE2E8F0))
-    emitCylinder3D(Vec3(x + 38f, baseY + 3f, z + 8f), 3.2f, 3.2f, 30f, sides = 6, baseColor = Color(0xFFE2E8F0))
-    emitBox3D(Vec3(x + 18f, baseY + 10f, z + 8f), 16f, 16f, 8f, 0f, Color(0xFF2563EB), Color(0xFF38BDF8))
-}
-
-private fun Scene3DCollector.emitOfficeTowers(x: Float, z: Float) {
-    if (!camera.isVisible(x, z, 320f)) return
-    val baseY = RoadOfFortuneBoard.terrainHeight(x, z)
-    val towers = listOf(
-        Triple(Vec3(x - 56f, baseY, z + 22f), Vec3(48f, 118f, 48f), Color(0xFF0284C7)),
-        Triple(Vec3(x, baseY, z - 12f), Vec3(56f, 162f, 56f), Color(0xFF2563EB)),
-        Triple(Vec3(x + 58f, baseY, z + 18f), Vec3(44f, 104f, 44f), Color(0xFF0D9488))
-    )
-    towers.forEach { (pos, sz, col) ->
-        emitShadow3D(pos.x + 12f, baseY + 1f, pos.z + 12f, sz.x * 0.75f, sz.z * 0.75f, 0.24f)
-        emitBox3D(Vec3(pos.x, baseY + sz.y * 0.5f, pos.z), sz.x, sz.y, sz.z, 0f, col, Color(0xFF7DD3FC))
-        emitBox3D(Vec3(pos.x, baseY + sz.y + 8f, pos.z), sz.x * 0.65f, 16f, sz.z * 0.65f, 0f, Color(0xFFE0F2FE), Color.White)
-        emitCylinder3D(Vec3(pos.x, baseY + sz.y + 16f, pos.z), 2.5f, 0.8f, 22f, sides = 6, baseColor = Color(0xFFFACC15))
-    }
-}
-
-private fun Scene3DCollector.emitHospital(x: Float, z: Float) {
-    if (!camera.isVisible(x, z, 260f)) return
-    val baseY = RoadOfFortuneBoard.terrainHeight(x, z)
-    emitShadow3D(x + 10f, baseY + 1f, z + 10f, 85f, 65f, 0.24f)
-    emitBox3D(Vec3(x, baseY + 34f, z), 116f, 68f, 70f, 0f, Color(0xFFE2E8F0), Color.White)
-    emitBox3D(Vec3(x, baseY + 70f, z), 38f, 4f, 12f, 0f, Color(0xFFEF4444), Color(0xFFEF4444))
-    emitBox3D(Vec3(x, baseY + 70f, z), 12f, 4f, 38f, 0f, Color(0xFFEF4444), Color(0xFFEF4444))
 }
 
 private fun Scene3DCollector.emitSuburbanHouseWithFence(
@@ -640,11 +627,30 @@ private fun Scene3DCollector.emitSuburbanHouseWithFence(
     val h = 38f * scale
     val d = 56f * scale
     emitShadow3D(x + 8f, baseY + 1f, z + 8f, w * 0.72f, d * 0.72f, 0.22f)
+    // Paved driveway + roadside mailbox
     emitBox3D(Vec3(x + w * 0.28f, baseY + 1.5f, z + d * 0.72f), 26f * scale, 2f, 34f * scale, 0f, Color(0xFFCBD5E1), Color(0xFFE2E8F0))
+    emitCylinder3D(Vec3(x + w * 0.50f, baseY + 1f, z + d * 0.92f), 1.2f, 1.2f, 10f * scale, sides = 6, baseColor = Color(0xFF78350F))
+    emitBox3D(Vec3(x + w * 0.50f, baseY + 11f * scale, z + d * 0.92f), 4.5f, 3.5f, 6.5f, 0f, Color(0xFF1E293B), Color(0xFFEF4444))
+    // White picket fence + trimmed front hedges
     emitBox3D(Vec3(x - w * 0.56f, baseY + 6f, z), 4f, 10f, d * 1.1f, 0f, Color.White, Color.White)
     emitBox3D(Vec3(x - w * 0.20f, baseY + 6f, z + d * 0.62f), w * 0.5f, 10f, 4f, 0f, Color.White, Color.White)
-    emitBox3D(Vec3(x, baseY + h * 0.5f, z), w, h, d, 0f, wallColor, wallColor)
-    emitPyramidRoof3D(Vec3(x, baseY + h, z), w * 1.12f, 28f * scale, d * 1.12f, 0f, roofColor)
+    emitBox3D(Vec3(x - w * 0.22f, baseY + 4f, z + d * 0.54f), w * 0.36f, 7f, 6f, 0f, Color(0xFF15803D), Color(0xFF22C55E))
+    // Front Porch deck + roof overhang
+    emitBox3D(Vec3(x - w * 0.14f, baseY + 3f, z + d * 0.54f), w * 0.52f, 5f, 12f * scale, 0f, Color(0xFFE2E8F0), Color.White)
+    // Craftsman/Colonial home with procedural lit windows
+    emitFacadeBuilding3D(
+        baseCenter = Vec3(x, baseY, z),
+        width = w,
+        height = h,
+        depth = d,
+        wallColor = wallColor,
+        trimColor = Color.White,
+        windowColor = Color(0xFF38BDF8),
+        cols = 3,
+        floors = 2,
+        gableRoofColor = roofColor,
+        awningColor = roofColor
+    )
     emitBox3D(Vec3(x + w * 0.25f, baseY + h + 16f * scale, z - d * 0.15f), 10f * scale, 18f * scale, 10f * scale, 0f, Color(0xFFB45309))
 }
 
@@ -761,36 +767,51 @@ private fun Scene3DCollector.emit3DFoliageAndFlowers() {
     }
 }
 
-private fun Scene3DCollector.emit3DTrees() {
+private fun Scene3DCollector.emitDTreesUnusedMarker() = Unit
+
+private fun Scene3DCollector.emit3DTrees(animTimeSec: Float) {
     val trees = Board3DSceneryCache.trees
     for (i in trees.indices) {
         val t = trees[i]
         if (!camera.isVisible(t.x, t.z, 120f)) continue
         val s = 0.82f + ((i % 3) * 0.20f)
+        val sway = sin(animTimeSec * 1.45f + t.x * 0.01f + t.z * 0.01f) * 1.8f
         emitShadow3D(t.x + 5f, t.y + 0.5f, t.z + 5f, 18f * s, 18f * s, 0.18f)
-        // Smooth Cylindrical Tree Trunk
         emitCylinder3D(Vec3(t.x, t.y, t.z), 4.0f * s, 3.0f * s, 16f * s, sides = 6, baseColor = Color(0xFF78350F))
         when (t.variant) {
             0 -> {
-                // Multi-tiered Smooth 3D Emerald Pine Cones
-                emitCylinder3D(Vec3(t.x, t.y + 13f * s, t.z), 16f * s, 2.5f * s, 26f * s, 0.4f, 8, Color(0xFF15803D))
-                emitCylinder3D(Vec3(t.x, t.y + 28f * s, t.z), 11.5f * s, 0f, 24f * s, 0.8f, 8, Color(0xFF22C55E))
+                emitCylinder3D(Vec3(t.x + sway * 0.25f, t.y + 13f * s, t.z), 16f * s, 2.5f * s, 26f * s, 0.4f + sway * 0.02f, 8, Color(0xFF15803D))
+                emitCylinder3D(Vec3(t.x + sway * 0.5f, t.y + 28f * s, t.z), 11.5f * s, 0f, 24f * s, 0.8f + sway * 0.03f, 8, Color(0xFF22C55E))
             }
             1 -> {
-                // Multi-tiered Smooth 3D Teal Spruce Cones
-                emitCylinder3D(Vec3(t.x, t.y + 13f * s, t.z), 15f * s, 2.5f * s, 25f * s, 0.2f, 8, Color(0xFF047857))
-                emitCylinder3D(Vec3(t.x, t.y + 27f * s, t.z), 10.5f * s, 0f, 22f * s, 0.6f, 8, Color(0xFF10B981))
+                emitCylinder3D(Vec3(t.x + sway * 0.25f, t.y + 13f * s, t.z), 15f * s, 2.5f * s, 25f * s, 0.2f + sway * 0.02f, 8, Color(0xFF047857))
+                emitCylinder3D(Vec3(t.x + sway * 0.5f, t.y + 27f * s, t.z), 10.5f * s, 0f, 22f * s, 0.6f + sway * 0.03f, 8, Color(0xFF10B981))
             }
             2 -> {
-                // Lush Rounded 3D Oak Canopy
-                emitDomeOrSphere3D(Vec3(t.x, t.y + 26f * s, t.z), 16f * s, 14f * s, 16f * s, t.yaw, Color(0xFF4ADE80), rings = 3, sectors = 8)
+                emitDomeOrSphere3D(Vec3(t.x + sway * 0.4f, t.y + 26f * s, t.z), 16f * s, 14f * s, 16f * s, t.yaw + sway * 0.02f, Color(0xFF4ADE80), rings = 3, sectors = 8)
             }
             else -> {
-                // Coastal Palm Tree with curved smooth trunk & layered canopy fronds
                 emitCylinder3D(Vec3(t.x + 2f, t.y, t.z), 3.4f * s, 2.6f * s, 38f * s, 0.1f, 6, Color(0xFF92400E))
-                emitDomeOrSphere3D(Vec3(t.x + 2f, t.y + 40f * s, t.z), 18f * s, 5f * s, 7f * s, t.yaw, Color(0xFF22C55E), rings = 2, sectors = 6)
-                emitDomeOrSphere3D(Vec3(t.x + 2f, t.y + 40f * s, t.z), 7f * s, 5f * s, 18f * s, t.yaw, Color(0xFF4ADE80), rings = 2, sectors = 6)
+                emitDomeOrSphere3D(Vec3(t.x + 2f + sway * 0.5f, t.y + 40f * s, t.z), 18f * s, 5f * s, 7f * s, t.yaw + sway * 0.03f, Color(0xFF22C55E), rings = 2, sectors = 6)
+                emitDomeOrSphere3D(Vec3(t.x + 2f + sway * 0.5f, t.y + 40f * s, t.z), 7f * s, 5f * s, 18f * s, t.yaw + sway * 0.03f, Color(0xFF4ADE80), rings = 2, sectors = 6)
             }
         }
+    }
+}
+
+private fun Scene3DCollector.emit3DClouds(animTimeSec: Float) {
+    val cloudSeeds = listOf(
+        Triple(-760f, 275f, 380f),
+        Triple(120f, 295f, -140f),
+        Triple(680f, 280f, 420f),
+        Triple(-260f, 305f, -720f),
+        Triple(480f, 290f, -680f)
+    )
+    cloudSeeds.forEachIndexed { idx, (cx0, cy, cz) ->
+        val cx = ((cx0 + animTimeSec * (14f + idx * 3f) + 1400f) % 2800f) - 1400f
+        if (!camera.isVisible(cx, cz, 380f)) return@forEachIndexed
+        emitDomeOrSphere3D(Vec3(cx, cy, cz), 54f, 20f, 36f, 0f, Color(0xFFF8FAFC), rings = 2, sectors = 6, ambient = 0.85f, depthBias = -12f)
+        emitDomeOrSphere3D(Vec3(cx - 34f, cy - 4f, cz + 10f), 36f, 16f, 26f, 0f, Color.White, rings = 2, sectors = 6, ambient = 0.88f, depthBias = -12f)
+        emitDomeOrSphere3D(Vec3(cx + 36f, cy - 3f, cz - 8f), 38f, 16f, 28f, 0f, Color.White, rings = 2, sectors = 6, ambient = 0.88f, depthBias = -12f)
     }
 }

@@ -130,11 +130,28 @@ class GameEngineUnitTest {
             )
         )
         assertEquals(
-            com.example.model.CutsceneCategory.TAX_OR_LOAN,
+            com.example.model.CutsceneCategory.MEDICAL,
             GameEngine.classifyLifeEventCutscene(
                 com.example.model.LifeEventCard("Medical Co-Pay", "Routine hospital bill", -12_000)
             )
         )
+        assertEquals(
+            com.example.model.CutsceneCategory.TAX_OR_LOAN,
+            GameEngine.classifyLifeEventCutscene(
+                com.example.model.LifeEventCard("Property Tax Notice", "Butler County assessment", -15_000)
+            )
+        )
+    }
+
+    @Test
+    fun hamiltonMapAndDistrictLabelsParseCleanly() {
+        assertEquals(com.example.model.GameMap.HAMILTON_OH, com.example.model.GameMap.fromRaw(null))
+        assertEquals(com.example.model.GameMap.HAMILTON_OH, com.example.model.GameMap.fromRaw("UNKNOWN"))
+        assertEquals(com.example.model.GameMap.NEW_YORK, com.example.model.GameMap.fromRaw("NEW_YORK"))
+        assertTrue(com.example.model.GameMap.HAMILTON_OH.unlocked)
+        assertEquals("Butler County Courthouse • Great Miami River • High St. Strip", com.example.model.GameMap.HAMILTON_OH.subtitle)
+        assertEquals("Lindenwald Estates", RoadOfFortuneBoard.getTile(RoadOfFortuneBoard.RETIREMENT_TILE).title)
+        assertEquals("Courthouse & High St.", RoadOfFortuneBoard.getTile(180).stage.label)
     }
 
     @Test

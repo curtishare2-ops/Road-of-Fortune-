@@ -46,6 +46,7 @@ function sampleRoomPayload(roomCode, hostId, now = new Date(Date.now() - 5000)) 
     roomCode,
     hostId,
     status: "WAITING",
+    selectedMap: "HAMILTON_OH",
     memberUids: [hostId],
     players: [samplePlayer(hostId, "Alice", "RED", 0, false)],
     currentTurnIndex: 0,
