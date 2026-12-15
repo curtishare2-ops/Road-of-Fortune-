@@ -171,6 +171,7 @@ data class PlayerState(
     val married: Boolean = false,
     val kidsCount: Int = 0,
     val hasPet: Boolean = false,
+    val petType: String = "DOG",
     val finished: Boolean = false,
     val finishOrder: Int = 0,
     val seatIndex: Int = 0
@@ -211,6 +212,7 @@ data class PlayerState(
         "married" to married,
         "kidsCount" to kidsCount.toLong(),
         "hasPet" to hasPet,
+        "petType" to petType,
         "finished" to finished,
         "finishOrder" to finishOrder.toLong(),
         "seatIndex" to seatIndex.toLong()
@@ -238,6 +240,7 @@ data class PlayerState(
                 married = map["married"] as? Boolean ?: false,
                 kidsCount = (map["kidsCount"] as? Number)?.toInt() ?: 0,
                 hasPet = map["hasPet"] as? Boolean ?: false,
+                petType = map["petType"] as? String ?: "DOG",
                 finished = map["finished"] as? Boolean ?: false,
                 finishOrder = (map["finishOrder"] as? Number)?.toInt() ?: 0,
                 seatIndex = (map["seatIndex"] as? Number)?.toInt() ?: 0

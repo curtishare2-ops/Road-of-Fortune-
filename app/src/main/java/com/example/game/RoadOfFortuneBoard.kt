@@ -10,9 +10,17 @@ import com.example.model.PathChoice
 import com.example.model.TileType
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
+
+data class RouteSample(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val yawRad: Float
+)
 
 object RoadOfFortuneBoard {
 
@@ -215,6 +223,88 @@ object RoadOfFortuneBoard {
             RETIREMENT_TILE -> RETIREMENT_TILE
             else -> (currentIndex + 1).coerceAtMost(RETIREMENT_TILE)
         }
+    }
+
+    /**
+     * Builds the exact ordered sequence of tile indices from [fromTile] to [toTile] along the board graph.
+     */
+    fun buildTileRoute(fromTile: Int, toTile: Int, pathChoice: PathChoice): List<Int> {
+        val start = fromTile.coerceIn(0, RETIREMENT_TILE)
+        val end = toTile.coerceIn(0, RETIREMENT_TILE)
+        if (start == end) return listOf(start)
+
+        // If moving forward along the directed graph, step via nextTileIndex
+        val route = ArrayList<Int>(32)
+        route += start
+        var cur = start
+        var guard = 0
+        while (cur != end && guard < 500) {
+            val next = nextTileIndex(cur, pathChoice)
+            if (next == cur) break
+            route += next
+            cur = next
+            guard++
+        }
+        if (cur == end) return route
+
+        // Fallback if a state jump occurred (e.g., teleport/rejoin): jump directly cleanly
+        return listOf(start, end)
+    }
+
+    /**
+     * Smooth 3D Catmull-Rom spline sampling along [route] at continuous [progress] in 0..(route.size - 1).
+     */
+    fun sampleRouteTransform(route: List<Int>, progress: Float): RouteSample {
+        if (route.isEmpty()) {
+            val t = getTile(0)
+            return RouteSample(t.worldX, t.worldY, t.worldZ, t.yawRad)
+        }
+        if (route.size == 1) {
+            val t = getTile(route[0])
+            return RouteSample(t.worldX, t.worldY, t.worldZ, t.yawRad)
+        }
+
+        val maxIdx = route.lastIndex
+        val clamped = progress.coerceIn(0f, maxIdx.toFloat())
+        val seg = floor(clamped).toInt().coerceIn(0, maxIdx - 1)
+        val frac = (clamped - seg).coerceIn(0f, 1f)
+
+        val p0 = getTile(route[(seg - 1).coerceAtLeast(0)])
+        val p1 = getTile(route[seg])
+        val p2 = getTile(route[(seg + 1).coerceAtMost(maxIdx)])
+        val p3 = getTile(route[(seg + 2).coerceAtMost(maxIdx)])
+
+        fun catmull(a: Float, b: Float, c: Float, d: Float, t: Float): Float {
+            val t2 = t * t
+            val t3 = t2 * t
+            return 0.5f * (
+                (2f * b) +
+                    (-a + c) * t +
+                    (2f * a - 5f * b + 4f * c - d) * t2 +
+                    (-a + 3f * b - 3f * c + d) * t3
+                )
+        }
+
+        fun catmullDeriv(a: Float, b: Float, c: Float, d: Float, t: Float): Float {
+            val t2 = t * t
+            return 0.5f * (
+                (-a + c) +
+                    2f * (2f * a - 5f * b + 4f * c - d) * t +
+                    3f * (-a + 3f * b - 3f * c + d) * t2
+                )
+        }
+
+        val x = catmull(p0.worldX, p1.worldX, p2.worldX, p3.worldX, frac)
+        val z = catmull(p0.worldZ, p1.worldZ, p2.worldZ, p3.worldZ, frac)
+        val y = catmull(p0.worldY, p1.worldY, p2.worldY, p3.worldY, frac)
+        val dx = catmullDeriv(p0.worldX, p1.worldX, p2.worldX, p3.worldX, frac)
+        val dz = catmullDeriv(p0.worldZ, p1.worldZ, p2.worldZ, p3.worldZ, frac)
+        val yaw = if (dx * dx + dz * dz > 1e-4f) {
+            atan2(dx.toDouble(), dz.toDouble()).toFloat()
+        } else {
+            p2.yawRad
+        }
+        return RouteSample(x, y, z, yaw)
     }
 
     private fun build490BoardTiles(): List<BoardTile> {

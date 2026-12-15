@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -50,6 +54,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -190,14 +196,24 @@ fun PlayerHudStrip(
     ) {
         players.forEachIndexed { idx, player ->
             val isActive = idx == currentTurnIndex && !player.finished
+            val cardScale by animateFloatAsState(
+                targetValue = if (isActive) 1.0f else 0.96f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                label = "playerHudScale"
+            )
             if (isActive) {
-                // Featured Game-of-Life-2 Royal Blue Player Card
+                // Frosted Glassmorphic Royal Blue Active Player Card
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = Color.Transparent,
-                    shadowElevation = 7.dp,
-                    border = BorderStroke(2.5.dp, Color.White),
-                    modifier = Modifier.width(236.dp)
+                    shadowElevation = 9.dp,
+                    border = BorderStroke(2.dp, Color.White.copy(alpha = 0.88f)),
+                    modifier = Modifier
+                        .width(236.dp)
+                        .graphicsLayer {
+                            scaleX = cardScale
+                            scaleY = cardScale
+                        }
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -205,7 +221,7 @@ fun PlayerHudStrip(
                         modifier = Modifier
                             .background(
                                 Brush.horizontalGradient(
-                                    colors = listOf(Color(0xFF1D4ED8), Color(0xFF2563EB))
+                                    colors = listOf(Color(0xE81D4ED8), Color(0xDC2563EB))
                                 )
                             )
                             .padding(8.dp)
@@ -317,12 +333,16 @@ fun PlayerHudStrip(
                     }
                 }
             } else {
-                // Compact Secondary Player Chip
+                // Compact Frosted Secondary Player Chip
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color.White.copy(alpha = 0.96f),
+                    color = Color(0xDEFFFFFF),
                     shadowElevation = 4.dp,
-                    border = BorderStroke(2.dp, player.carColorEnum.primaryColor)
+                    border = BorderStroke(1.8.dp, player.carColorEnum.primaryColor.copy(alpha = 0.88f)),
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = cardScale
+                        scaleY = cardScale
+                    }
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -387,12 +407,12 @@ fun ActionBannerBar(
     lastSpin: Int,
     modifier: Modifier = Modifier
 ) {
-    // Vivid Blue Ribbon Banner (matching "Which way to go?" banner in Image 2!)
+    // Frosted Glassmorphic Blue Ribbon Banner
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = Color.Transparent,
-        border = BorderStroke(2.dp, Color.White),
-        shadowElevation = 6.dp,
+        border = BorderStroke(1.8.dp, Color.White.copy(alpha = 0.85f)),
+        shadowElevation = 7.dp,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp)
@@ -403,7 +423,7 @@ fun ActionBannerBar(
             modifier = Modifier
                 .background(
                     Brush.horizontalGradient(
-                        colors = listOf(Color(0xFF0284C7), Color(0xFF2563EB))
+                        colors = listOf(Color(0xDC0284C7), Color(0xD82563EB))
                     )
                 )
                 .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -558,18 +578,34 @@ fun PendingDecisionDialog(
         is PendingDecision.LifeEventReveal -> decision.card.title
     }
 
+    val entranceScale = remember(decision) { Animatable(0.86f) }
+    LaunchedEffect(decision) {
+        entranceScale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        )
+    }
+
     Dialog(onDismissRequest = {}) {
         Box(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 24.dp)
+                .graphicsLayer {
+                    scaleX = entranceScale.value
+                    scaleY = entranceScale.value
+                }
         ) {
-            // Game of Life 2 White Card with Crisp Royal-Blue Double-Border
+            // Frosted Glassmorphic White Card with Crisp Royal-Blue Double-Border
             Surface(
                 shape = RoundedCornerShape(28.dp),
-                color = Color.White,
-                shadowElevation = 16.dp,
+                color = Color(0xF0FFFFFF),
+                border = BorderStroke(1.5.dp, Color.White),
+                shadowElevation = 18.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -578,7 +614,11 @@ fun PendingDecisionDialog(
                         .padding(6.dp)
                         .clip(RoundedCornerShape(22.dp))
                         .border(2.5.dp, Color(0xFF2563EB), RoundedCornerShape(22.dp))
-                        .background(Color(0xFFFCFDFF))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xF8FFFFFF), Color(0xEEEDF5FF))
+                            )
+                        )
                         .verticalScroll(rememberScrollState())
                         .padding(start = 16.dp, end = 16.dp, top = 34.dp, bottom = 18.dp)
                 ) {
@@ -812,7 +852,7 @@ fun PendingDecisionDialog(
                         PendingDecision.FamilySpinStop -> {
                             var spinning by remember { mutableStateOf(false) }
                             Text(
-                                text = "1–3: Golden Pup • 4–7: Baby • 8–10: TWINS!",
+                                text = "1–2: Golden Pup • 3: Ginger Kitty • 4–7: Baby • 8–10: TWINS!",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color(0xFF475569),
                                 textAlign = TextAlign.Center

@@ -289,9 +289,13 @@ object GameEngine {
 
     fun applyFamilySpin(player: PlayerState, spin: Int): Pair<PlayerState, String> {
         return when {
-            spin <= 3 -> {
-                val updated = player.copy(hasPet = true)
+            spin <= 2 -> {
+                val updated = player.copy(hasPet = true, petType = "DOG")
                 updated to "${player.name} spun $spin and adopted a Golden Pup!"
+            }
+            spin == 3 -> {
+                val updated = player.copy(hasPet = true, petType = "CAT")
+                updated to "${player.name} spun $spin and adopted a Ginger Kitty!"
             }
             spin <= 7 -> {
                 val updated = player.copy(kidsCount = player.kidsCount + 1)

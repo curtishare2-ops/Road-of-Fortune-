@@ -26,6 +26,7 @@ import com.example.model.TileType
 import com.example.model.UserStats
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
 sealed interface UiState<out T> {
@@ -86,6 +88,9 @@ class MultiplayerViewModel(
     private var lastObservedTurnNumber: Int = -1
     private var nextCutsceneId: Long = 1L
     private var pendingCutsceneCommit: (() -> Unit)? = null
+    private var arrivalPlayerId: String? = null
+    private var arrivalTileIndex: Int = -1
+    private var arrivalSignal: CompletableDeferred<Unit>? = null
 
     val userStats: StateFlow<UiState<UserStats?>> = repository.observeUserStats(currentUserId)
         .map<UserStats?, UiState<UserStats?>> { UiState.Success(it) }
@@ -433,6 +438,30 @@ class MultiplayerViewModel(
         }
     }
 
+    fun onPlayerArrived(playerId: String, tileIndex: Int) {
+        if (playerId == arrivalPlayerId && tileIndex == arrivalTileIndex) {
+            arrivalSignal?.complete(Unit)
+        }
+    }
+
+    private suspend fun awaitVisualArrival(playerId: String, targetTile: Int, tileSteps: Int, turboSpeed: Boolean) {
+        if (tileSteps <= 0) return
+        val deferred = CompletableDeferred<Unit>()
+        arrivalPlayerId = playerId
+        arrivalTileIndex = targetTile
+        arrivalSignal = deferred
+        val tilesPerSec = if (turboSpeed) 16.0f else 7.2f
+        val expectedMs = ((tileSteps / tilesPerSec) * 1000f).toLong().coerceAtLeast(180L)
+        withTimeoutOrNull(expectedMs + 1100L) {
+            deferred.await()
+        }
+        if (arrivalSignal === deferred) {
+            arrivalSignal = null
+            arrivalPlayerId = null
+            arrivalTileIndex = -1
+        }
+    }
+
     fun onSpinStarted() {
         BackgroundMusic.ensureStartedOnFirstInteraction()
         _localState.update { it.copy(isSpinning = true) }
@@ -443,85 +472,40 @@ class MultiplayerViewModel(
         if (active.id != currentUserId || room.statusEnum != RoomStatus.PLAYING) return
 
         viewModelScope.launch {
-            _localState.update { it.copy(isSpinning = false, isMoving = true) }
-            val finishedSoFar = room.players.count { it.finished }
-            val result = GameEngine.advancePlayer(active, spin, finishedSoFar)
+            try {
+                _localState.update { it.copy(isSpinning = false, isMoving = true) }
+                val finishedSoFar = room.players.count { it.finished }
+                val result = GameEngine.advancePlayer(active, spin, finishedSoFar)
+                val destTile = result.updatedPlayer.tileIndex
+                val turbo = _localState.value.fastSpinTurbo
 
-            SoundEffects.playEngineHum(if (_localState.value.fastSpinTurbo) 260 else 460)
-            if (result.paydaysCollected > 0) SoundEffects.playPaydayChime()
-            if (result.retirementBonus > 0) SoundEffects.playMilestoneFanfare()
+                SoundEffects.playEngineHum(if (turbo) 320 else 650)
 
-            val updatedPlayers = room.players.map { if (it.id == result.updatedPlayer.id) result.updatedPlayer else it }
-            val updatedLogs = (room.logs + result.logMessage).takeLast(35)
-
-            val decision = result.pendingDecision
-            if (decision is PendingDecision.LifeEventReveal) {
+                // Step 1: commit intermediate tile position so all clients drive along the spline first
+                val drivingPlayers = room.players.map {
+                    if (it.id == active.id) active.copy(tileIndex = destTile) else it
+                }
                 repository.commitTurnState(
                     roomCode = room.roomCode,
-                    players = updatedPlayers,
+                    players = drivingPlayers,
                     currentTurnIndex = room.currentTurnIndex,
                     turnNumber = room.turnNumber,
                     lastSpin = spin,
-                    banner = result.logMessage,
-                    logs = updatedLogs,
+                    banner = "${active.name} spun $spin! Driving...",
+                    logs = room.logs,
                     status = RoomStatus.PLAYING
                 )
-                val card = decision.card
-                val cutscene = EventCutsceneData(
-                    id = nextCutsceneId++,
-                    category = GameEngine.classifyLifeEventCutscene(card),
-                    title = card.title,
-                    subtitle = card.description,
-                    cashDelta = card.cashDelta
-                )
-                _localState.update {
-                    it.copy(
-                        isMoving = false,
-                        pendingDecision = decision,
-                        activeCutscene = cutscene
-                    )
-                }
-            } else if (decision != null) {
-                // Commit intermediate movement & wait for human modal selection before advancing turn
-                repository.commitTurnState(
-                    roomCode = room.roomCode,
-                    players = updatedPlayers,
-                    currentTurnIndex = room.currentTurnIndex,
-                    turnNumber = room.turnNumber,
-                    lastSpin = spin,
-                    banner = result.logMessage,
-                    logs = updatedLogs,
-                    status = RoomStatus.PLAYING
-                )
-                _localState.update { it.copy(isMoving = false, pendingDecision = decision) }
-            } else {
-                val cashDelta = result.updatedPlayer.cash - active.cash
-                val cutscene = when {
-                    result.retirementBonus > 0 -> EventCutsceneData(
-                        id = nextCutsceneId++,
-                        category = CutsceneCategory.PAYDAY_GOLD,
-                        title = "Retirement Bonus!",
-                        subtitle = "Finished #${result.updatedPlayer.finishOrder} at Retirement Estates!",
-                        cashDelta = result.retirementBonus
-                    )
-                    result.taxPaid > 0 -> EventCutsceneData(
-                        id = nextCutsceneId++,
-                        category = CutsceneCategory.TAX_OR_LOAN,
-                        title = "Taxes Due",
-                        subtitle = "Annual income tax assessment settled.",
-                        cashDelta = -result.taxPaid
-                    )
-                    result.paydaysCollected > 0 || (result.landedTileType == TileType.PAYDAY && cashDelta > 0) -> EventCutsceneData(
-                        id = nextCutsceneId++,
-                        category = CutsceneCategory.PAYDAY_GOLD,
-                        title = if (result.paydaysCollected > 1) "${result.paydaysCollected}x Payday Streak!" else "Payday Collected!",
-                        subtitle = "Salary paycheck deposited into your account.",
-                        cashDelta = cashDelta.coerceAtLeast(10_000)
-                    )
-                    else -> null
-                }
-                if (cutscene != null) {
-                    // Commit player movement right away so the 3D car glides smoothly while the card flips
+
+                awaitVisualArrival(active.id, destTile, result.visitedTiles.size, turboSpeed = turbo)
+
+                if (result.paydaysCollected > 0) SoundEffects.playPaydayChime()
+                if (result.retirementBonus > 0) SoundEffects.playMilestoneFanfare()
+
+                val updatedPlayers = room.players.map { if (it.id == result.updatedPlayer.id) result.updatedPlayer else it }
+                val updatedLogs = (room.logs + result.logMessage).takeLast(35)
+
+                val decision = result.pendingDecision
+                if (decision is PendingDecision.LifeEventReveal) {
                     repository.commitTurnState(
                         roomCode = room.roomCode,
                         players = updatedPlayers,
@@ -532,27 +516,95 @@ class MultiplayerViewModel(
                         logs = updatedLogs,
                         status = RoomStatus.PLAYING
                     )
-                    pendingCutsceneCommit = {
-                        viewModelScope.launch {
-                            commitAndAdvanceTurn(room, updatedPlayers, spin, result.logMessage, updatedLogs)
-                        }
-                    }
+                    val card = decision.card
+                    val cutscene = EventCutsceneData(
+                        id = nextCutsceneId++,
+                        category = GameEngine.classifyLifeEventCutscene(card),
+                        title = card.title,
+                        subtitle = card.description,
+                        cashDelta = card.cashDelta
+                    )
                     _localState.update {
                         it.copy(
                             isMoving = false,
-                            activeCutscene = cutscene,
-                            confettiBurstId = if (result.retirementBonus > 0) it.confettiBurstId + 1 else it.confettiBurstId
+                            pendingDecision = decision,
+                            activeCutscene = cutscene
                         )
                     }
+                } else if (decision != null) {
+                    // Commit intermediate movement & wait for human modal selection before advancing turn
+                    repository.commitTurnState(
+                        roomCode = room.roomCode,
+                        players = updatedPlayers,
+                        currentTurnIndex = room.currentTurnIndex,
+                        turnNumber = room.turnNumber,
+                        lastSpin = spin,
+                        banner = result.logMessage,
+                        logs = updatedLogs,
+                        status = RoomStatus.PLAYING
+                    )
+                    _localState.update { it.copy(isMoving = false, pendingDecision = decision) }
                 } else {
-                    _localState.update {
-                        it.copy(
-                            isMoving = false,
-                            confettiBurstId = if (result.retirementBonus > 0) it.confettiBurstId + 1 else it.confettiBurstId
+                    val cashDelta = result.updatedPlayer.cash - active.cash
+                    val cutscene = when {
+                        result.retirementBonus > 0 -> EventCutsceneData(
+                            id = nextCutsceneId++,
+                            category = CutsceneCategory.PAYDAY_GOLD,
+                            title = "Retirement Bonus!",
+                            subtitle = "Finished #${result.updatedPlayer.finishOrder} at Retirement Estates!",
+                            cashDelta = result.retirementBonus
                         )
+                        result.taxPaid > 0 -> EventCutsceneData(
+                            id = nextCutsceneId++,
+                            category = CutsceneCategory.TAX_OR_LOAN,
+                            title = "Taxes Due",
+                            subtitle = "Annual income tax assessment settled.",
+                            cashDelta = -result.taxPaid
+                        )
+                        result.paydaysCollected > 0 || (result.landedTileType == TileType.PAYDAY && cashDelta > 0) -> EventCutsceneData(
+                            id = nextCutsceneId++,
+                            category = CutsceneCategory.PAYDAY_GOLD,
+                            title = if (result.paydaysCollected > 1) "${result.paydaysCollected}x Payday Streak!" else "Payday Collected!",
+                            subtitle = "Salary paycheck deposited into your account.",
+                            cashDelta = cashDelta.coerceAtLeast(10_000)
+                        )
+                        else -> null
                     }
-                    commitAndAdvanceTurn(room, updatedPlayers, spin, result.logMessage, updatedLogs)
+                    if (cutscene != null) {
+                        repository.commitTurnState(
+                            roomCode = room.roomCode,
+                            players = updatedPlayers,
+                            currentTurnIndex = room.currentTurnIndex,
+                            turnNumber = room.turnNumber,
+                            lastSpin = spin,
+                            banner = result.logMessage,
+                            logs = updatedLogs,
+                            status = RoomStatus.PLAYING
+                        )
+                        pendingCutsceneCommit = {
+                            viewModelScope.launch {
+                                commitAndAdvanceTurn(room, updatedPlayers, spin, result.logMessage, updatedLogs)
+                            }
+                        }
+                        _localState.update {
+                            it.copy(
+                                isMoving = false,
+                                activeCutscene = cutscene,
+                                confettiBurstId = if (result.retirementBonus > 0) it.confettiBurstId + 1 else it.confettiBurstId
+                            )
+                        }
+                    } else {
+                        _localState.update {
+                            it.copy(
+                                isMoving = false,
+                                confettiBurstId = if (result.retirementBonus > 0) it.confettiBurstId + 1 else it.confettiBurstId
+                            )
+                        }
+                        commitAndAdvanceTurn(room, updatedPlayers, spin, result.logMessage, updatedLogs)
+                    }
                 }
+            } finally {
+                _localState.update { it.copy(isMoving = false, isSpinning = false) }
             }
         }
     }

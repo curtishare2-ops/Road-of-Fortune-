@@ -4,6 +4,9 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -35,6 +38,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -125,6 +129,12 @@ fun SpinWheel(
         }
     }
 
+    val wheelScale by animateFloatAsState(
+        targetValue = if (isSpinning) 1.06f else 1.0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "wheelSpinScale"
+    )
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
@@ -133,6 +143,10 @@ fun SpinWheel(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(wheelSize)
+                .graphicsLayer {
+                    scaleX = wheelScale
+                    scaleY = wheelScale
+                }
                 .testTag("spin_wheel_button")
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {

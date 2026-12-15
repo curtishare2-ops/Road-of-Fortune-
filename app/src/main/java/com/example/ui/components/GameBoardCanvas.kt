@@ -2,6 +2,9 @@ package com.example.ui.components
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -32,6 +35,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -40,6 +44,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
+import com.example.audio.SoundEffects
 import com.example.game.GameEngine
 import com.example.game.RoadOfFortuneBoard
 import com.example.model.PlayerState
@@ -64,10 +70,9 @@ import com.example.ui.threed.projectCarBadgeOffset
 import com.example.ui.threed.projectFloatingPopupOffset
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.hypot
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -78,6 +83,11 @@ private enum class CameraMode {
 }
 
 private class CarMotionState(
+    var logicalTileIndex: Int,
+    var route: List<Int>,
+    var visualProgress: Float,
+    var lastTickStep: Int,
+    var arrivalNotifiedTile: Int,
     var x: Float,
     var y: Float,
     var z: Float,
@@ -102,11 +112,17 @@ fun GameBoardCanvas(
     fastMode: Boolean = false,
     isTurnAnimating: Boolean = false,
     topHudClearance: Dp = 150.dp,
-    bottomDockClearance: Dp = 150.dp
+    bottomDockClearance: Dp = 150.dp,
+    onPlayerArrived: (String, Int) -> Unit = { _, _ -> }
 ) {
     val tiles = RoadOfFortuneBoard.tiles
     val activePlayer = players.getOrNull(activePlayerIndex)
     val activeTile = activePlayer?.let { RoadOfFortuneBoard.getTile(it.tileIndex) } ?: tiles.first()
+
+    val latestPlayers by rememberUpdatedState(players)
+    val latestActivePlayer by rememberUpdatedState(activePlayer)
+    val latestFastMode by rememberUpdatedState(fastMode)
+    val latestOnPlayerArrived by rememberUpdatedState(onPlayerArrived)
 
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -142,8 +158,8 @@ fun GameBoardCanvas(
     var camTargetX by remember { mutableFloatStateOf(activeTile.worldX) }
     var camTargetY by remember { mutableFloatStateOf(activeTile.worldY) }
     var camTargetZ by remember { mutableFloatStateOf(activeTile.worldZ) }
-    var camDistance by remember { mutableFloatStateOf(440f) }
-    var camPitch by remember { mutableFloatStateOf(38f) }
+    var camDistance by remember { mutableFloatStateOf(435f) }
+    var camPitch by remember { mutableFloatStateOf(37f) }
     var camYaw by remember {
         mutableFloatStateOf(Math.toDegrees(activeTile.yawRad.toDouble()).toFloat() + 24f)
     }
@@ -156,7 +172,7 @@ fun GameBoardCanvas(
         }
     }
 
-    // Smooth per-player 3D kinematic states & floating 3D cash popups
+    // Smooth per-player 3D spline kinematic states & floating 3D cash popups
     val carStates = remember { mutableStateMapOf<String, CarMotionState>() }
     val previousCash = remember { mutableStateMapOf<String, Int>() }
     val popups = remember { mutableStateListOf<FloatingCashPopup>() }
@@ -178,7 +194,7 @@ fun GameBoardCanvas(
         }
     }
 
-    // 60fps simulation loop for smooth chase camera lerp, cornering car tilt, wheel spin, water ripples & cash popups
+    // 60fps simulation loop using rememberUpdatedState so live player tileIndex changes always animate
     LaunchedEffect(Unit) {
         var lastNanos = 0L
         while (true) {
@@ -187,69 +203,164 @@ fun GameBoardCanvas(
                 lastNanos = now
                 animTimeSec += dt
 
-                // 1. Update each car's 3D position, tangent yaw, cornering roll, and wheel spin
-                val carLerpRate = if (fastMode) 16f else 10f
-                val alphaCar = 1f - exp(-carLerpRate * dt)
+                val curPlayers = latestPlayers
+                val curActivePlayer = latestActivePlayer
+                val isFast = latestFastMode
 
-                players.forEach { player ->
-                    val tile = RoadOfFortuneBoard.getTile(player.tileIndex)
-                    val sameTilePlayers = players.filter { it.tileIndex == player.tileIndex }
+                // Prune cars that are no longer in the active match
+                val activeIds = curPlayers.mapTo(HashSet(curPlayers.size)) { it.id }
+                val staleKeys = carStates.keys.filter { it !in activeIds }
+                staleKeys.forEach { carStates.remove(it) }
+
+                // 1. Update each car's 3D Catmull-Rom spline motion, wheel spin, suspension bounce, & cornering tilt
+                val tilesPerSec = if (isFast) 16.0f else 7.2f
+                val alphaSettle = 1f - exp(-12f * dt)
+
+                curPlayers.forEach { player ->
+                    val destTile = RoadOfFortuneBoard.getTile(player.tileIndex)
+                    val sameTilePlayers = curPlayers.filter { it.tileIndex == player.tileIndex }
                     val slotIdx = sameTilePlayers.indexOfFirst { it.id == player.id }.coerceAtLeast(0)
-                    val lateralOffset = if (sameTilePlayers.size <= 1) 0f else ((slotIdx - (sameTilePlayers.size - 1) * 0.5f) * 20f)
-                    val targetX = tile.worldX + cos(tile.yawRad) * lateralOffset
-                    val targetZ = tile.worldZ - sin(tile.yawRad) * lateralOffset
-                    val targetY = tile.worldY + 5.5f
+                    val lateralOffset = if (sameTilePlayers.size <= 1) {
+                        0f
+                    } else {
+                        ((slotIdx - (sameTilePlayers.size - 1) * 0.5f) * 20f)
+                    }
+
+                    val parkedX = destTile.worldX + cos(destTile.yawRad) * lateralOffset
+                    val parkedZ = destTile.worldZ - sin(destTile.yawRad) * lateralOffset
+                    val parkedY = destTile.worldY + 5.5f
 
                     val st = carStates.getOrPut(player.id) {
-                        CarMotionState(targetX, targetY, targetZ, tile.yawRad)
+                        CarMotionState(
+                            logicalTileIndex = player.tileIndex,
+                            route = listOf(player.tileIndex),
+                            visualProgress = 0f,
+                            lastTickStep = 0,
+                            arrivalNotifiedTile = player.tileIndex,
+                            x = parkedX,
+                            y = parkedY,
+                            z = parkedZ,
+                            yawRad = destTile.yawRad
+                        )
                     }
 
-                    val dx = targetX - st.x
-                    val dz = targetZ - st.z
-                    val distRemaining = hypot(dx, dz)
+                    if (player.tileIndex != st.logicalTileIndex) {
+                        val currentTileOnRoute = st.route.getOrElse(
+                            floor(st.visualProgress).toInt().coerceIn(0, (st.route.size - 1).coerceAtLeast(0))
+                        ) { st.logicalTileIndex }
 
-                    val stepX = dx * alphaCar
-                    val stepZ = dz * alphaCar
-                    st.x += stepX
-                    st.y += (targetY - st.y) * alphaCar
-                    st.z += stepZ
-
-                    val targetYaw = if (distRemaining > 3f) {
-                        atan2(dx.toDouble(), dz.toDouble()).toFloat()
-                    } else {
-                        tile.yawRad
+                        // If a new match reset the player to tile 0, snap cleanly instead of driving backwards
+                        if (player.tileIndex == 0 && currentTileOnRoute > 2) {
+                            st.logicalTileIndex = 0
+                            st.route = listOf(0)
+                            st.visualProgress = 0f
+                            st.lastTickStep = 0
+                            st.arrivalNotifiedTile = 0
+                            st.x = parkedX
+                            st.y = parkedY
+                            st.z = parkedZ
+                            st.yawRad = destTile.yawRad
+                            st.bounceY = 0f
+                            st.rollRad = 0f
+                        } else {
+                            val builtRoute = RoadOfFortuneBoard.buildTileRoute(
+                                fromTile = currentTileOnRoute,
+                                toTile = player.tileIndex,
+                                pathChoice = player.pathChoiceEnum
+                            )
+                            if (builtRoute.size == 2 && abs(builtRoute[1] - builtRoute[0]) > 25) {
+                                // Large teleport/resync jump
+                                st.logicalTileIndex = player.tileIndex
+                                st.route = listOf(player.tileIndex)
+                                st.visualProgress = 0f
+                                st.lastTickStep = 0
+                                st.arrivalNotifiedTile = player.tileIndex
+                                st.x = parkedX
+                                st.y = parkedY
+                                st.z = parkedZ
+                                st.yawRad = destTile.yawRad
+                                latestOnPlayerArrived(player.id, player.tileIndex)
+                            } else {
+                                st.logicalTileIndex = player.tileIndex
+                                st.route = builtRoute
+                                st.visualProgress = 0f
+                                st.lastTickStep = 0
+                                st.arrivalNotifiedTile = -1
+                            }
+                        }
                     }
-                    val yawDelta = shortestAngleRad(st.yawRad, targetYaw)
-                    st.yawRad = wrapRad(st.yawRad + yawDelta * (1f - exp(-11f * dt)))
 
-                    val speed = hypot(stepX, stepZ) / dt
-                    if (distRemaining > 1.5f) {
-                        st.wheelSpinRad += speed * dt * 0.11f
-                        st.bounceY = abs(sin(st.wheelSpinRad * 0.7f)) * 3.6f
-                        st.rollRad = (yawDelta * 0.55f).coerceIn(-0.18f, 0.18f)
+                    val maxProg = (st.route.size - 1).coerceAtLeast(0).toFloat()
+                    if (st.visualProgress < maxProg - 0.001f && st.route.size >= 2) {
+                        val prevProg = st.visualProgress
+                        val nextProg = (prevProg + tilesPerSec * dt).coerceAtMost(maxProg)
+                        val deltaProg = nextProg - prevProg
+                        st.visualProgress = nextProg
+
+                        val curStep = floor(nextProg).toInt()
+                        if (curStep > st.lastTickStep) {
+                            st.lastTickStep = curStep
+                            SoundEffects.playWheelTick()
+                        }
+
+                        val sample = RoadOfFortuneBoard.sampleRouteTransform(st.route, nextProg)
+                        val settleFraction = ((nextProg - (maxProg - 0.85f)) / 0.85f).coerceIn(0f, 1f)
+                        val drivingLat = lateralOffset * settleFraction
+                        val targetX = sample.x + cos(sample.yawRad) * drivingLat
+                        val targetZ = sample.z - sin(sample.yawRad) * drivingLat
+                        val targetY = sample.y + 5.5f
+
+                        st.x += (targetX - st.x) * (1f - exp(-22f * dt))
+                        st.y += (targetY - st.y) * (1f - exp(-22f * dt))
+                        st.z += (targetZ - st.z) * (1f - exp(-22f * dt))
+
+                        val yawDelta = shortestAngleRad(st.yawRad, sample.yawRad)
+                        st.yawRad = wrapRad(st.yawRad + yawDelta * (1f - exp(-16f * dt)))
+
+                        st.wheelSpinRad += deltaProg * 3.8f
+                        st.bounceY = abs(sin(st.wheelSpinRad * 0.85f)) * 3.2f
+                        st.rollRad = (yawDelta * 0.65f).coerceIn(-0.18f, 0.18f)
+
+                        if (nextProg >= maxProg - 0.001f && st.arrivalNotifiedTile != st.logicalTileIndex) {
+                            st.visualProgress = maxProg
+                            st.arrivalNotifiedTile = st.logicalTileIndex
+                            latestOnPlayerArrived(player.id, st.logicalTileIndex)
+                        }
                     } else {
-                        st.bounceY *= (1f - exp(-12f * dt)).let { 1f - it }
-                        st.rollRad *= (1f - exp(-10f * dt)).let { 1f - it }
+                        // Parked at destination tile
+                        st.x += (parkedX - st.x) * alphaSettle
+                        st.y += (parkedY - st.y) * alphaSettle
+                        st.z += (parkedZ - st.z) * alphaSettle
+                        val yawDelta = shortestAngleRad(st.yawRad, destTile.yawRad)
+                        st.yawRad = wrapRad(st.yawRad + yawDelta * alphaSettle)
+                        st.bounceY *= (1f - alphaSettle)
+                        st.rollRad *= (1f - alphaSettle)
+
+                        if (st.arrivalNotifiedTile != st.logicalTileIndex) {
+                            st.arrivalNotifiedTile = st.logicalTileIndex
+                            latestOnPlayerArrived(player.id, st.logicalTileIndex)
+                        }
                     }
                 }
 
-                // 2. Smooth Chase / Isometric / Overview Camera Tracking
-                val activeSt = activePlayer?.let { carStates[it.id] }
-                val camAlpha = 1f - exp(-5.8f * dt)
+                // 2. Smooth Chase / Overview Camera Tracking
+                val activeSt = curActivePlayer?.let { carStates[it.id] }
+                val activeFallbackTile = curActivePlayer?.let { RoadOfFortuneBoard.getTile(it.tileIndex) } ?: tiles.first()
+                val camAlpha = 1f - exp(-6.2f * dt)
                 when (cameraMode) {
                     CameraMode.AUTO_FOLLOW -> {
-                        val tx = activeSt?.x ?: activeTile.worldX
-                        val ty = activeSt?.y ?: activeTile.worldY
-                        val tz = activeSt?.z ?: activeTile.worldZ
-                        val carYawDeg = Math.toDegrees((activeSt?.yawRad ?: activeTile.yawRad).toDouble()).toFloat()
-                        val targetChaseYaw = carYawDeg + 24f
+                        val tx = activeSt?.x ?: activeFallbackTile.worldX
+                        val ty = activeSt?.y ?: activeFallbackTile.worldY
+                        val tz = activeSt?.z ?: activeFallbackTile.worldZ
+                        val carYawDeg = Math.toDegrees((activeSt?.yawRad ?: activeFallbackTile.yawRad).toDouble()).toFloat()
+                        val targetChaseYaw = carYawDeg + 22f
 
                         camTargetX += (tx - camTargetX) * camAlpha
                         camTargetY += (ty - camTargetY) * camAlpha
                         camTargetZ += (tz - camTargetZ) * camAlpha
-                        camYaw += shortestAngleDeg(camYaw, targetChaseYaw) * (1f - exp(-3.8f * dt))
-                        camPitch += (38f - camPitch) * camAlpha
-                        camDistance += (445f - camDistance) * camAlpha
+                        camYaw += shortestAngleDeg(camYaw, targetChaseYaw) * (1f - exp(-4.2f * dt))
+                        camPitch += (37f - camPitch) * camAlpha
+                        camDistance += (435f - camDistance) * camAlpha
                     }
                     CameraMode.OVERVIEW -> {
                         camTargetX += (0f - camTargetX) * camAlpha
@@ -282,7 +393,7 @@ fun GameBoardCanvas(
             .clipToBounds()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0EA5E9), Color(0xFF38BDF8), Color(0xFFBAE6FD))
+                    colors = listOf(Color(0xFF0284C7), Color(0xFF38BDF8), Color(0xFFE0F2FE))
                 )
             )
     ) {
@@ -302,6 +413,15 @@ fun GameBoardCanvas(
 
         val halfW = viewportW * 0.5f
         val halfH = visibleCenterY
+
+        // Highlight the exact tile the active car is visually passing over
+        val activeCarSt = activePlayer?.let { carStates[it.id] }
+        val visualActiveTileIndex = if (activeCarSt != null && activeCarSt.route.isNotEmpty()) {
+            val idx = floor(activeCarSt.visualProgress).toInt().coerceIn(0, activeCarSt.route.lastIndex)
+            activeCarSt.route[idx]
+        } else {
+            activeTile.index
+        }
 
         Canvas(
             modifier = Modifier
@@ -327,7 +447,7 @@ fun GameBoardCanvas(
         ) {
             val collector = Scene3DCollector(camera = camera, halfW = halfW, halfH = halfH)
             collector.emitWorld3D(
-                activeTileIndex = activeTile.index,
+                activeTileIndex = visualActiveTileIndex,
                 fastMode = fastMode,
                 animTimeSec = animTimeSec
             )
@@ -342,7 +462,9 @@ fun GameBoardCanvas(
                     wheelSpinRad = st?.wheelSpinRad ?: 0f,
                     bounceY = st?.bounceY ?: 0f,
                     isHighlighted = idx == activePlayerIndex,
-                    rollRad = st?.rollRad ?: 0f
+                    rollRad = st?.rollRad ?: 0f,
+                    animTimeSec = animTimeSec,
+                    playerSeed = idx
                 )
             }
             collector.flushToCanvas(
@@ -353,7 +475,23 @@ fun GameBoardCanvas(
             )
         }
 
-        // Crisp Compose floating player name badges anchored right above each 3D car
+        // Soft Cinema Edge Vignette Overlay for AAA Polish
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.Transparent,
+                            Color(0x280F172A)
+                        ),
+                        radius = maxOf(viewportW, viewportH) * 0.78f
+                    )
+                )
+        )
+
+        // Sleek Frosted Glassmorphism Floating Player Name Badges anchored above each 3D car
         if (cameraMode != CameraMode.OVERVIEW || camDistance < 1500f) {
             players.forEachIndexed { idx, player ->
                 val tile = RoadOfFortuneBoard.getTile(player.tileIndex)
@@ -368,23 +506,38 @@ fun GameBoardCanvas(
                 )
                 if (badgePos != null && badgePos.y > topClearancePx * 0.65f && badgePos.y < viewportH - 36f) {
                     val isCurrent = idx == activePlayerIndex
+                    val scale by animateFloatAsState(
+                        targetValue = if (isCurrent) 1.06f else 0.94f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                        label = "badgeScale"
+                    )
                     Surface(
-                        color = if (isCurrent) player.carColorEnum.primaryColor else Color(0xEB0F172A),
-                        shape = RoundedCornerShape(10.dp),
-                        shadowElevation = 5.dp,
-                        modifier = Modifier.offset {
-                            IntOffset(
-                                (badgePos.x - 36.dp.toPx()).roundToInt(),
-                                (badgePos.y - 24.dp.toPx()).roundToInt()
-                            )
-                        }
+                        color = if (isCurrent) {
+                            player.carColorEnum.primaryColor.copy(alpha = 0.88f)
+                        } else {
+                            Color(0xBA0F172A)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.2.dp, Color.White.copy(alpha = if (isCurrent) 0.88f else 0.45f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    (badgePos.x - 36.dp.toPx()).roundToInt(),
+                                    (badgePos.y - 24.dp.toPx()).roundToInt()
+                                )
+                            }
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                            }
                     ) {
                         Text(
                             text = player.name.take(10),
                             color = Color.White,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
                         )
                     }
                 }
@@ -394,7 +547,7 @@ fun GameBoardCanvas(
         // Floating 3D Cash Popups (+$80,000 / -$15,000) above the car
         popups.forEach { popup ->
             val progress = (popup.ageSec / 1.75f).coerceIn(0f, 1f)
-            val liftY = progress * 58f
+            val liftY = progress * 60f
             val alpha = if (progress < 0.7f) 1f else ((1f - progress) / 0.3f).coerceIn(0f, 1f)
             val screenPos = projectFloatingPopupOffset(
                 camera = camera,
@@ -411,10 +564,10 @@ fun GameBoardCanvas(
                     GameEngine.formatMoney(popup.amount)
                 }
                 Surface(
-                    color = if (isPositive) Color(0xFF16A34A) else Color(0xFFDC2626),
+                    color = if (isPositive) Color(0xE016A34A) else Color(0xE0DC2626),
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(2.dp, Color.White),
-                    shadowElevation = 8.dp,
+                    border = BorderStroke(1.8.dp, Color.White.copy(alpha = 0.9f)),
+                    shadowElevation = 10.dp,
                     modifier = Modifier
                         .alpha(alpha)
                         .offset {

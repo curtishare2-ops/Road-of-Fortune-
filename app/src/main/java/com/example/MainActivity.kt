@@ -240,7 +240,8 @@ fun RoadOfFortuneApp() {
                     onFamilySpinResult = { spin -> soloViewModel.resolveFamilySpin(spin) },
                     onAcknowledgeEvent = { soloViewModel.resolveLifeEvent() },
                     onChooseStockInvest = { invest, spin -> soloViewModel.resolveStockChoice(invest, spin) },
-                    onChooseNightSchool = { enroll -> soloViewModel.resolveNightSchool(enroll) }
+                    onChooseNightSchool = { enroll -> soloViewModel.resolveNightSchool(enroll) },
+                    onPlayerArrived = { playerId, tileIdx -> soloViewModel.onPlayerArrived(playerId, tileIdx) }
                 )
             }
         }
@@ -348,7 +349,8 @@ private fun MultiplayerCoordinator(
                 onFamilySpinResult = { spin -> viewModel.resolveFamilySpin(activeRoom, spin) },
                 onAcknowledgeEvent = { viewModel.resolveLifeEvent(activeRoom) },
                 onChooseStockInvest = { invest, spin -> viewModel.resolveStockChoice(activeRoom, invest, spin) },
-                onChooseNightSchool = { enroll -> viewModel.resolveNightSchool(activeRoom, enroll) }
+                onChooseNightSchool = { enroll -> viewModel.resolveNightSchool(activeRoom, enroll) },
+                onPlayerArrived = { playerId, tileIdx -> viewModel.onPlayerArrived(playerId, tileIdx) }
             )
         }
         else -> {

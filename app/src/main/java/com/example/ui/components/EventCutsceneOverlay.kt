@@ -263,9 +263,9 @@ fun EventCutsceneOverlay(
                 // Card Front Face (90 -> 180 deg, mapped from -90 -> 0 deg so text is crisp and unmirrored)
                 Surface(
                     shape = RoundedCornerShape(28.dp),
-                    color = Color.White,
-                    border = BorderStroke(4.dp, Color.White),
-                    shadowElevation = 20.dp,
+                    color = Color(0xF2FFFFFF),
+                    border = BorderStroke(3.5.dp, Color.White),
+                    shadowElevation = 22.dp,
                     modifier = Modifier
                         .size(width = 310.dp, height = 360.dp)
                         .graphicsLayer {
@@ -281,7 +281,11 @@ fun EventCutsceneOverlay(
                                 .padding(8.dp)
                                 .clip(RoundedCornerShape(22.dp))
                                 .border(3.dp, accentColor, RoundedCornerShape(22.dp))
-                                .background(Color(0xFFFCFDFF))
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color(0xFAFFFFFF), Color(0xEEF4F8FF))
+                                    )
+                                )
                                 .padding(14.dp)
                         ) {
                             Surface(

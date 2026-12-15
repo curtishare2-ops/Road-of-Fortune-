@@ -2,6 +2,9 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,7 +106,8 @@ fun GameBoardScaffold(
     onFamilySpinResult: (Int) -> Unit,
     onAcknowledgeEvent: () -> Unit,
     onChooseStockInvest: (Boolean, Int) -> Unit,
-    onChooseNightSchool: (Boolean) -> Unit
+    onChooseNightSchool: (Boolean) -> Unit,
+    onPlayerArrived: (String, Int) -> Unit = { _, _ -> }
 ) {
     BackHandler { onBack() }
 
@@ -119,6 +124,7 @@ fun GameBoardScaffold(
             isTurnAnimating = isTurnAnimating || isSpinning,
             topHudClearance = 152.dp,
             bottomDockClearance = 154.dp,
+            onPlayerArrived = onPlayerArrived,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -154,10 +160,10 @@ fun GameBoardScaffold(
                         )
                     }
                     Surface(
-                        color = Color(0xFF1D4ED8),
+                        color = Color(0xCC1D4ED8),
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.5.dp, Color.White),
-                        shadowElevation = 4.dp
+                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                        shadowElevation = 6.dp
                     ) {
                         Text(
                             text = title,
@@ -240,13 +246,13 @@ fun GameBoardScaffold(
                 }
             }
 
-            // Compact Music Mute + Volume Slider Popover
+            // Compact Frosted Music Mute + Volume Slider Popover
             AnimatedVisibility(visible = showMusicPopover) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = Color.White.copy(alpha = 0.97f),
-                    border = BorderStroke(2.dp, Color(0xFF7C3AED)),
-                    shadowElevation = 10.dp,
+                    color = Color(0xEBFFFFFF),
+                    border = BorderStroke(2.dp, Color(0xFF7C3AED).copy(alpha = 0.85f)),
+                    shadowElevation = 12.dp,
                     modifier = Modifier
                         .align(Alignment.End)
                         .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -313,16 +319,26 @@ fun GameBoardScaffold(
             )
         }
 
-        // Bottom-Right Floating White + Royal-Blue Spinner Dock
+        // Bottom-Right Floating Frosted Glassmorphism Spinner Dock with Spring Focus Scale
+        val dockReady = canSpinNow && pendingDecision == null && activeCutscene == null
+        val dockScale by animateFloatAsState(
+            targetValue = if (dockReady) 1.0f else 0.94f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+            label = "spinnerDockScale"
+        )
         Surface(
             shape = RoundedCornerShape(30.dp),
-            color = Color.White.copy(alpha = 0.96f),
-            border = BorderStroke(3.dp, Color(0xFF2563EB)),
-            shadowElevation = 12.dp,
+            color = Color(0xE8FFFFFF),
+            border = BorderStroke(2.5.dp, if (dockReady) Color(0xFF2563EB) else Color(0xFF94A3B8)),
+            shadowElevation = 14.dp,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(end = 14.dp, bottom = 14.dp)
+                .graphicsLayer {
+                    scaleX = dockScale
+                    scaleY = dockScale
+                }
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

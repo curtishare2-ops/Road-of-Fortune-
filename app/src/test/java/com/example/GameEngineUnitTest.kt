@@ -136,4 +136,27 @@ class GameEngineUnitTest {
             )
         )
     }
+
+    @Test
+    fun familySpinAdoptsDogAndCatAndSplineRouteFollowsBranch() {
+        val basePlayer = PlayerState(id = "f1", name = "Driver", pathChoice = PathChoice.COLLEGE.name)
+
+        val (withDog, _) = GameEngine.applyFamilySpin(basePlayer, spin = 2)
+        assertTrue(withDog.hasPet)
+        assertEquals("DOG", withDog.petType)
+
+        val (withCat, _) = GameEngine.applyFamilySpin(basePlayer, spin = 3)
+        assertTrue(withCat.hasPet)
+        assertEquals("CAT", withCat.petType)
+
+        // Verify College branch route steps continuously across COLLEGE_END_TILE -> MERGE_TILE
+        val bridgeRoute = RoadOfFortuneBoard.buildTileRoute(34, 63, PathChoice.COLLEGE)
+        assertEquals(listOf(34, 35, 36, 61, 62, 63), bridgeRoute)
+
+        val midSample = RoadOfFortuneBoard.sampleRouteTransform(bridgeRoute, 2.5f)
+        val t36 = RoadOfFortuneBoard.getTile(36)
+        val t61 = RoadOfFortuneBoard.getTile(61)
+        assertTrue(midSample.x in minOf(t36.worldX, t61.worldX) - 60f..maxOf(t36.worldX, t61.worldX) + 60f)
+        assertTrue(midSample.z in minOf(t36.worldZ, t61.worldZ) - 60f..maxOf(t36.worldZ, t61.worldZ) + 60f)
+    }
 }

@@ -29,6 +29,7 @@ data class Vec3(val x: Float, val y: Float, val z: Float) {
 }
 
 val SUN_LIGHT_DIR = Vec3(0.46f, 0.82f, 0.34f).normalized()
+val FILL_LIGHT_DIR = Vec3(-0.48f, 0.48f, -0.38f).normalized()
 val WORLD_UP = Vec3(0f, 1f, 0f)
 
 class Camera3D(
@@ -99,7 +100,9 @@ class Poly3D(
     val labelArgb: Int = 0,
     val labelSize: Float = 0f,
     val labelX: Float = 0f,
-    val labelY: Float = 0f
+    val labelY: Float = 0f,
+    val isBloomHalo: Boolean = false,
+    val haloRadius: Float = 0f
 )
 
 class Scene3DCollector(
@@ -107,7 +110,7 @@ class Scene3DCollector(
     val halfW: Float,
     val halfH: Float
 ) {
-    val polys = ArrayList<Poly3D>(3400)
+    val polys = ArrayList<Poly3D>(4200)
 
     private val p0 = FloatArray(4)
     private val p1 = FloatArray(4)
@@ -115,36 +118,43 @@ class Scene3DCollector(
     private val p3 = FloatArray(4)
 
     // Atmospheric distance fog (FogExp2) parameters
-    private val fogR = 186f
-    private val fogG = 230f
-    private val fogB = 253f
-    private val effectiveFogDensity = if (camera.distance > 1250f) 0.00010f else 0.00028f
+    private val fogR = 196f
+    private val fogG = 234f
+    private val fogB = 254f
+    private val effectiveFogDensity = if (camera.distance > 1250f) 0.00009f else 0.00024f
+
+    private fun acesFilmic(x: Float): Float {
+        val v = x.coerceAtLeast(0f) * 1.62f
+        return ((v * (2.51f * v + 0.03f)) / (v * (2.43f * v + 0.59f) + 0.14f)).coerceIn(0f, 1f)
+    }
 
     /**
-     * Warm sunset/daylight directional lighting + hemisphere sky-ground fill.
+     * Smooth 3-point sunlit lighting (key sun + cool sky fill + hemisphere bounce) + ACES Filmic tone mapping.
      */
-    fun shade(base: Color, normal: Vec3, ambient: Float = 0.54f): Int {
+    fun shade(base: Color, normal: Vec3, ambient: Float = 0.56f): Int {
         val ndotl = max(0f, normal.dot(SUN_LIGHT_DIR))
+        val fill = max(0f, normal.dot(FILL_LIGHT_DIR)) * 0.24f
         val hemi = ((normal.y + 1f) * 0.5f).coerceIn(0f, 1f)
         val hemiBoost = 0.90f + 0.14f * hemi
-        val sunWarmthR = 1.0f + ndotl * 0.07f
-        val sunWarmthG = 1.0f + ndotl * 0.03f
-        val skyFillB = 1.0f + (1f - ndotl) * 0.08f * hemi
-        val factor = (ambient + (1f - ambient) * ndotl) * hemiBoost
-        val r = (base.red * factor * sunWarmthR).coerceIn(0f, 1f)
-        val g = (base.green * factor * sunWarmthG).coerceIn(0f, 1f)
-        val b = (base.blue * factor * skyFillB).coerceIn(0f, 1f)
+        val sunWarmthR = 1.0f + ndotl * 0.08f
+        val sunWarmthG = 1.0f + ndotl * 0.04f
+        val skyFillB = 1.0f + fill * 0.18f + (1f - ndotl) * 0.07f * hemi
+        val factor = (ambient + (1f - ambient) * ndotl + fill) * hemiBoost
+
+        val r = acesFilmic(base.red * factor * sunWarmthR)
+        val g = acesFilmic(base.green * factor * sunWarmthG)
+        val b = acesFilmic(base.blue * factor * skyFillB)
         return Color(r, g, b, base.alpha).toArgb()
     }
 
     private fun applyFog(argb: Int, depth: Float): Int {
         if (argb == 0) return 0
         val a = (argb ushr 24) and 0xFF
-        if (a < 200) return argb // Preserve translucent shadows/glass alpha without washing them out
-        val startFade = if (camera.distance > 1250f) 1100f else 320f
+        if (a < 200) return argb // Preserve translucent shadows/glass/halos
+        val startFade = if (camera.distance > 1250f) 1150f else 360f
         val distPastStart = (depth - startFade).coerceAtLeast(0f)
         if (distPastStart <= 0f) return argb
-        val fogFactor = (1f - exp(-distPastStart * effectiveFogDensity)).coerceIn(0f, 0.56f)
+        val fogFactor = (1f - exp(-distPastStart * effectiveFogDensity)).coerceIn(0f, 0.52f)
         val r = (argb ushr 16) and 0xFF
         val g = (argb ushr 8) and 0xFF
         val b = argb and 0xFF
@@ -152,6 +162,34 @@ class Scene3DCollector(
         val ng = (g + (fogG - g) * fogFactor).toInt().coerceIn(0, 255)
         val nb = (b + (fogB - b) * fogFactor).toInt().coerceIn(0, 255)
         return (a shl 24) or (nr shl 16) or (ng shl 8) or nb
+    }
+
+    fun emitBloomHalo3D(
+        worldPos: Vec3,
+        worldRadius: Float,
+        glowColor: Color,
+        alpha: Float = 0.42f,
+        depthBias: Float = -3.0f
+    ) {
+        if (!camera.projectInto(worldPos, halfW, halfH, p0)) return
+        val screenRadius = (worldRadius * p0[3]).coerceIn(3f, 88f)
+        if (p0[0] + screenRadius < -40f || p0[0] - screenRadius > halfW * 2f + 40f ||
+            p0[1] + screenRadius < -40f || p0[1] - screenRadius > halfH * 2f + 40f
+        ) return
+        val argb = glowColor.copy(alpha = alpha.coerceIn(0.05f, 0.85f)).toArgb()
+        polys += Poly3D(
+            x0 = p0[0], y0 = p0[1],
+            x1 = 0f, y1 = 0f,
+            x2 = 0f, y2 = 0f,
+            x3 = 0f, y3 = 0f,
+            isQuad = false,
+            depth = p0[2] + depthBias,
+            fillArgb = argb,
+            strokeArgb = 0,
+            strokeWidth = 0f,
+            isBloomHalo = true,
+            haloRadius = screenRadius
+        )
     }
 
     fun emitTri(
@@ -245,7 +283,7 @@ class Scene3DCollector(
         baseColor: Color,
         topColor: Color = baseColor,
         strokeColor: Color? = null,
-        strokeWidth: Float = 1.2f,
+        strokeWidth: Float = 1.0f,
         depthBias: Float = 0f,
         topLabel: String? = null,
         topLabelArgb: Int = android.graphics.Color.WHITE,
@@ -282,7 +320,7 @@ class Scene3DCollector(
 
         val sArgb = strokeColor?.toArgb() ?: 0
 
-        if (camera.eye.y >= center.y + hy * 0.25f) {
+        if (camera.eye.y >= center.y + hy * 0.18f) {
             emitQuad(
                 tfl, tfr, tbr, tbl,
                 fillArgb = shade(topColor, WORLD_UP, ambient = 0.65f),
@@ -313,6 +351,231 @@ class Scene3DCollector(
         }
     }
 
+    /**
+     * Smooth faceted 3D cylinder / tapered cone frustum centered along local +Y from baseCenter.
+     */
+    fun emitCylinder3D(
+        baseCenter: Vec3,
+        bottomRadius: Float,
+        topRadius: Float,
+        height: Float,
+        yawRad: Float = 0f,
+        sides: Int = 8,
+        baseColor: Color,
+        topColor: Color = baseColor,
+        strokeColor: Color? = null,
+        strokeWidth: Float = 0.8f,
+        depthBias: Float = 0f
+    ) {
+        val step = (2.0 * Math.PI / sides)
+        val botPts = Array(sides) { i ->
+            val a = yawRad + i * step
+            Vec3(
+                baseCenter.x + (bottomRadius * cos(a)).toFloat(),
+                baseCenter.y,
+                baseCenter.z + (bottomRadius * sin(a)).toFloat()
+            )
+        }
+        val topPts = Array(sides) { i ->
+            val a = yawRad + i * step
+            Vec3(
+                baseCenter.x + (topRadius * cos(a)).toFloat(),
+                baseCenter.y + height,
+                baseCenter.z + (topRadius * sin(a)).toFloat()
+            )
+        }
+        val sArgb = strokeColor?.toArgb() ?: 0
+        val slopeY = (bottomRadius - topRadius) / height.coerceAtLeast(1f)
+
+        for (i in 0 until sides) {
+            val next = (i + 1) % sides
+            val midA = yawRad + (i + 0.5) * step
+            val normal = Vec3(cos(midA).toFloat(), slopeY * 0.5f, sin(midA).toFloat()).normalized()
+            val mid = Vec3(
+                (botPts[i].x + topPts[next].x) * 0.5f,
+                baseCenter.y + height * 0.5f,
+                (botPts[i].z + topPts[next].z) * 0.5f
+            )
+            if (normal.dot(camera.eye - mid) > -0.05f) {
+                if (topRadius <= 0.2f) {
+                    emitTri(botPts[i], botPts[next], topPts[i], shade(baseColor, normal), sArgb, strokeWidth, depthBias)
+                } else {
+                    emitQuad(topPts[i], topPts[next], botPts[next], botPts[i], shade(baseColor, normal), sArgb, strokeWidth, depthBias)
+                }
+            }
+        }
+        if (topRadius > 0.4f && camera.eye.y >= baseCenter.y + height * 0.85f) {
+            val topCenter = Vec3(baseCenter.x, baseCenter.y + height, baseCenter.z)
+            val topArgb = shade(topColor, WORLD_UP, ambient = 0.65f)
+            for (i in 0 until sides) {
+                val next = (i + 1) % sides
+                emitTri(topCenter, topPts[i], topPts[next], topArgb, sArgb, strokeWidth, depthBias)
+            }
+        }
+    }
+
+    /**
+     * Smooth 3D ellipsoid / sphere (zero sharp blocky corners) for character heads, bushes, tree crowns & globes.
+     */
+    fun emitDomeOrSphere3D(
+        center: Vec3,
+        rx: Float,
+        ry: Float,
+        rz: Float,
+        yawRad: Float = 0f,
+        color: Color,
+        rings: Int = 3,
+        sectors: Int = 8,
+        ambient: Float = 0.58f
+    ) {
+        val cosY = cos(yawRad)
+        val sinY = sin(yawRad)
+        fun spherePt(lat: Float, lon: Float): Vec3 {
+            val cl = cos(lat)
+            val lx = rx * cl * cos(lon)
+            val ly = ry * sin(lat)
+            val lz = rz * cl * sin(lon)
+            return Vec3(
+                center.x + lx * cosY + lz * sinY,
+                center.y + ly,
+                center.z - lx * sinY + lz * cosY
+            )
+        }
+
+        val totalRings = rings.coerceAtLeast(2)
+        for (r in 0 until totalRings) {
+            val lat0 = (-Math.PI / 2.0 + (r.toDouble() / totalRings) * Math.PI).toFloat()
+            val lat1 = (-Math.PI / 2.0 + ((r + 1).toDouble() / totalRings) * Math.PI).toFloat()
+            val midLat = (lat0 + lat1) * 0.5f
+
+            for (s in 0 until sectors) {
+                val lon0 = (s.toDouble() / sectors * 2.0 * Math.PI).toFloat()
+                val lon1 = ((s + 1).toDouble() / sectors * 2.0 * Math.PI).toFloat()
+                val midLon = (lon0 + lon1) * 0.5f
+
+                val cMidLat = cos(midLat)
+                val lnx = cMidLat * cos(midLon)
+                val lny = sin(midLat)
+                val lnz = cMidLat * sin(midLon)
+                val worldNormal = Vec3(lnx * cosY + lnz * sinY, lny, -lnx * sinY + lnz * cosY).normalized()
+
+                val p00 = spherePt(lat0, lon0)
+                val p10 = spherePt(lat0, lon1)
+                val p11 = spherePt(lat1, lon1)
+                val p01 = spherePt(lat1, lon0)
+
+                val faceCenter = Vec3(
+                    (p00.x + p10.x + p11.x + p01.x) * 0.25f,
+                    (p00.y + p10.y + p11.y + p01.y) * 0.25f,
+                    (p00.z + p10.z + p11.z + p01.z) * 0.25f
+                )
+                if (worldNormal.dot(camera.eye - faceCenter) <= -0.05f) continue
+
+                val col = shade(color, worldNormal, ambient = ambient)
+                when {
+                    r == 0 -> emitTri(p01, p11, Vec3(center.x, center.y - ry, center.z), col)
+                    r == totalRings - 1 -> emitTri(p00, p10, Vec3(center.x, center.y + ry, center.z), col)
+                    else -> emitQuad(p01, p11, p10, p00, col)
+                }
+            }
+        }
+    }
+
+    /**
+     * True 8-sided sculpted 3D wheel with rubber tire tread, recessed silver alloy rim, and spinning cross spokes.
+     */
+    fun emitWheel3D(
+        center: Vec3,
+        radius: Float,
+        width: Float,
+        yawRad: Float,
+        wheelSpinRad: Float,
+        tireColor: Color = Color(0xFF0F172A),
+        rimColor: Color = Color(0xFFE2E8F0),
+        isRightSide: Boolean,
+        rollRad: Float = 0f
+    ) {
+        val cosY = cos(yawRad)
+        val sinY = sin(yawRad)
+        val cosR = if (rollRad != 0f) cos(rollRad) else 1f
+        val sinR = if (rollRad != 0f) sin(rollRad) else 0f
+
+        fun pt(lx: Float, ly: Float, lz: Float): Vec3 {
+            val rx = lx * cosR - ly * sinR
+            val ry = lx * sinR + ly * cosR
+            return Vec3(
+                center.x + rx * cosY + lz * sinY,
+                center.y + ry,
+                center.z - rx * sinY + lz * cosY
+            )
+        }
+
+        val sides = 8
+        val hx = width * 0.5f
+        val outerPts = Array(sides) { i ->
+            val a = wheelSpinRad + i * (2.0 * Math.PI / sides).toFloat()
+            pt(if (isRightSide) hx else -hx, radius * sin(a), radius * cos(a))
+        }
+        val innerPts = Array(sides) { i ->
+            val a = wheelSpinRad + i * (2.0 * Math.PI / sides).toFloat()
+            pt(if (isRightSide) -hx else hx, radius * sin(a), radius * cos(a))
+        }
+
+        // Rubber tire tread ring
+        for (i in 0 until sides) {
+            val next = (i + 1) % sides
+            val aMid = wheelSpinRad + (i + 0.5f) * (2.0 * Math.PI / sides).toFloat()
+            val ny = sin(aMid)
+            val nz = cos(aMid)
+            val worldN = Vec3(nz * sinY, ny, nz * cosY).normalized()
+            val mid = Vec3(
+                (outerPts[i].x + innerPts[next].x) * 0.5f,
+                (outerPts[i].y + innerPts[next].y) * 0.5f,
+                (outerPts[i].z + innerPts[next].z) * 0.5f
+            )
+            if (worldN.dot(camera.eye - mid) > -0.1f) {
+                emitQuad(outerPts[i], outerPts[next], innerPts[next], innerPts[i], shade(tireColor, worldN, 0.50f))
+            }
+        }
+
+        // Visible sidewall + alloy rim + spinning spokes
+        val sideNormal = Vec3(if (isRightSide) cosY else -cosY, 0f, if (isRightSide) -sinY else sinY).normalized()
+        val tireSideArgb = shade(Color(0xFF1E293B), sideNormal, 0.55f)
+        val rimSideArgb = shade(rimColor, sideNormal, 0.72f)
+        val hubX = if (isRightSide) hx + 0.15f else -hx - 0.15f
+        val hubCenter = pt(hubX, 0f, 0f)
+        val rimRadius = radius * 0.58f
+
+        for (i in 0 until sides) {
+            val next = (i + 1) % sides
+            emitTri(hubCenter, outerPts[i], outerPts[next], tireSideArgb)
+            val a0 = wheelSpinRad + i * (2.0 * Math.PI / sides).toFloat()
+            val a1 = wheelSpinRad + next * (2.0 * Math.PI / sides).toFloat()
+            val r0 = pt(hubX + if (isRightSide) 0.12f else -0.12f, rimRadius * sin(a0), rimRadius * cos(a0))
+            val r1 = pt(hubX + if (isRightSide) 0.12f else -0.12f, rimRadius * sin(a1), rimRadius * cos(a1))
+            emitTri(hubCenter, r0, r1, rimSideArgb)
+        }
+
+        // Spinning chrome spoke cross + center cap
+        val spokeX = hubX + if (isRightSide) 0.35f else -0.35f
+        val spokeArgb = Color.White.toArgb()
+        for (s in 0 until 2) {
+            val ang = wheelSpinRad + s * (Math.PI / 2.0).toFloat()
+            val dy = rimRadius * 0.88f * sin(ang)
+            val dz = rimRadius * 0.88f * cos(ang)
+            val py = 0.75f * cos(ang)
+            val pz = -0.75f * sin(ang)
+            emitQuad(
+                pt(spokeX, dy + py, dz + pz),
+                pt(spokeX, -dy + py, -dz + pz),
+                pt(spokeX, -dy - py, -dz - pz),
+                pt(spokeX, dy - py, dz - pz),
+                fillArgb = spokeArgb,
+                depthBias = -0.4f
+            )
+        }
+    }
+
     fun emitPyramidRoof3D(
         baseCenter: Vec3,
         sizeX: Float,
@@ -320,7 +583,7 @@ class Scene3DCollector(
         sizeZ: Float,
         yawRad: Float,
         roofColor: Color,
-        strokeColor: Color? = Color.White.copy(alpha = 0.45f)
+        strokeColor: Color? = null
     ) {
         val hx = sizeX * 0.5f
         val hz = sizeZ * 0.5f
@@ -353,7 +616,7 @@ class Scene3DCollector(
                 (pts.first.z + pts.second.z + apex.z) / 3f
             )
             if (n.dot(camera.eye - mid) > -0.1f) {
-                emitTri(pts.first, pts.second, pts.third, shade(roofColor, n), sArgb, 1.0f)
+                emitTri(pts.first, pts.second, pts.third, shade(roofColor, n), sArgb, if (sArgb != 0) 0.9f else 0f)
             }
         }
     }
@@ -365,7 +628,7 @@ class Scene3DCollector(
         topColor: Color,
         sideColor: Color,
         rimColor: Color = Color.White,
-        rimStrokeWidth: Float = 1.6f,
+        rimStrokeWidth: Float = 1.4f,
         topLabel: String? = null
     ) {
         val topY = center.y + height * 0.5f
@@ -379,7 +642,6 @@ class Scene3DCollector(
             Vec3(center.x + (radius * cos(a)).toFloat(), botY, center.z + (radius * sin(a)).toFloat())
         }
 
-        val sideStroke = Color(0x400F172A).toArgb()
         for (i in 0 until 8) {
             val next = (i + 1) % 8
             val mid = Vec3(
@@ -389,7 +651,7 @@ class Scene3DCollector(
             )
             val normal = Vec3(mid.x - center.x, 0f, mid.z - center.z).normalized()
             if (normal.dot(camera.eye - mid) > 0f) {
-                emitQuad(topPts[i], topPts[next], botPts[next], botPts[i], shade(sideColor, normal), sideStroke, 1f)
+                emitQuad(topPts[i], topPts[next], botPts[next], botPts[i], shade(sideColor, normal))
             }
         }
 
@@ -417,11 +679,11 @@ class Scene3DCollector(
     /**
      * Soft PCF-inspired layered penumbra + core shadow on the terrain/road surface.
      */
-    fun emitShadow3D(x: Float, y: Float, z: Float, rx: Float, rz: Float, alpha: Float = 0.24f) {
-        val outer = Color(0f, 0f, 0f, (alpha * 0.45f).coerceIn(0.04f, 0.16f)).toArgb()
-        val inner = Color(0f, 0f, 0f, (alpha * 0.85f).coerceIn(0.08f, 0.28f)).toArgb()
-        val orx = rx * 1.18f
-        val orz = rz * 1.18f
+    fun emitShadow3D(x: Float, y: Float, z: Float, rx: Float, rz: Float, alpha: Float = 0.22f) {
+        val outer = Color(0f, 0f, 0f, (alpha * 0.40f).coerceIn(0.03f, 0.14f)).toArgb()
+        val inner = Color(0f, 0f, 0f, (alpha * 0.78f).coerceIn(0.06f, 0.24f)).toArgb()
+        val orx = rx * 1.22f
+        val orz = rz * 1.22f
         emitQuad(
             Vec3(x - orx * 0.7f, y, z + orz * 0.7f),
             Vec3(x + orx * 0.9f, y, z + orz * 0.7f),
@@ -450,6 +712,17 @@ class Scene3DCollector(
         val path = Path()
         for (i in 0 until polys.size) {
             val p = polys[i]
+            if (p.isBloomHalo) {
+                val baseAlpha = (p.fillArgb ushr 24) and 0xFF
+                val rgb = p.fillArgb and 0x00FFFFFF
+                fillPaint.color = ((baseAlpha * 0.28f).toInt().coerceIn(0, 255) shl 24) or rgb
+                canvas.drawCircle(p.x0, p.y0, p.haloRadius, fillPaint)
+                fillPaint.color = ((baseAlpha * 0.55f).toInt().coerceIn(0, 255) shl 24) or rgb
+                canvas.drawCircle(p.x0, p.y0, p.haloRadius * 0.62f, fillPaint)
+                fillPaint.color = (baseAlpha shl 24) or rgb
+                canvas.drawCircle(p.x0, p.y0, p.haloRadius * 0.30f, fillPaint)
+                continue
+            }
             if (p.fillArgb != 0 || p.strokeArgb != 0) {
                 path.rewind()
                 path.moveTo(p.x0, p.y0)

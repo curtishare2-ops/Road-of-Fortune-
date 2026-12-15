@@ -19,6 +19,7 @@ import com.example.model.PendingDecision
 import com.example.model.PlayerState
 import com.example.model.SkinTone
 import com.example.model.TileType
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
 data class SoloGameUiState(
@@ -66,6 +68,9 @@ class SoloGameViewModel : ViewModel() {
     private var botTurnJob: Job? = null
     private var nextCutsceneId = 1L
     private var pendingAdvanceAfterCutscene = false
+    private var arrivalPlayerId: String? = null
+    private var arrivalTileIndex: Int = -1
+    private var arrivalSignal: CompletableDeferred<Unit>? = null
 
     fun startNewSoloMatch(
         humanName: String,
@@ -188,6 +193,31 @@ class SoloGameViewModel : ViewModel() {
         updatePlayerAndBanner(updated, msg, clearDecision = true)
     }
 
+    fun onPlayerArrived(playerId: String, tileIndex: Int) {
+        if (playerId == arrivalPlayerId && tileIndex == arrivalTileIndex) {
+            arrivalSignal?.complete(Unit)
+        }
+    }
+
+    private suspend fun awaitVisualArrival(playerId: String, targetTile: Int, tileSteps: Int, turboSpeed: Boolean) {
+        if (tileSteps <= 0) return
+        val deferred = CompletableDeferred<Unit>()
+        arrivalPlayerId = playerId
+        arrivalTileIndex = targetTile
+        arrivalSignal = deferred
+        val tilesPerSec = if (turboSpeed) 16.0f else 7.2f
+        val expectedMs = ((tileSteps / tilesPerSec) * 1000f).toLong().coerceAtLeast(180L)
+        // Safety fallback timeout so a turn never freezes even on rapid dismissal or backgrounding
+        withTimeoutOrNull(expectedMs + 1100L) {
+            deferred.await()
+        }
+        if (arrivalSignal === deferred) {
+            arrivalSignal = null
+            arrivalPlayerId = null
+            arrivalTileIndex = -1
+        }
+    }
+
     fun onSpinStarted() {
         BackgroundMusic.ensureStartedOnFirstInteraction()
         _uiState.update { it.copy(isSpinning = true) }
@@ -199,98 +229,106 @@ class SoloGameViewModel : ViewModel() {
         if (active.bot || state.isGameFinished) return
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isSpinning = false, isMoving = true, lastSpin = spin) }
-            val finishedSoFar = _uiState.value.players.count { it.finished }
-            val result = GameEngine.advancePlayer(active, spin, finishedSoFar)
-
-            SoundEffects.playEngineHum(if (_uiState.value.fastSpinTurbo) 260 else 460)
-
-            // Step-by-step animated hop along visited tiles
-            val hopDelay = if (_uiState.value.fastSpinTurbo) 30L else 95L
-            for (tileIdx in result.visitedTiles) {
-                val stepped = active.copy(tileIndex = tileIdx)
-                replacePlayer(stepped)
-                SoundEffects.playWheelTick()
-                delay(hopDelay)
-            }
-
-            if (result.paydaysCollected > 0) {
-                SoundEffects.playPaydayChime()
-            }
-
-            replacePlayer(result.updatedPlayer)
-            val newLogs = (_uiState.value.logs + result.logMessage).takeLast(40)
-
-            val decision = result.pendingDecision
-            if (decision is PendingDecision.LifeEventReveal) {
-                val card = decision.card
-                val cutscene = EventCutsceneData(
-                    id = nextCutsceneId++,
-                    category = GameEngine.classifyLifeEventCutscene(card),
-                    title = card.title,
-                    subtitle = card.description,
-                    cashDelta = card.cashDelta
-                )
+            try {
                 _uiState.update {
                     it.copy(
-                        isMoving = false,
-                        lastActionBanner = result.logMessage,
-                        logs = newLogs,
-                        pendingDecision = decision,
-                        activeCutscene = cutscene
+                        isSpinning = false,
+                        isMoving = true,
+                        lastSpin = spin,
+                        lastActionBanner = "${active.name} spun $spin! Driving..."
                     )
                 }
-            } else if (decision != null) {
-                _uiState.update {
-                    it.copy(
-                        isMoving = false,
-                        lastActionBanner = result.logMessage,
-                        logs = newLogs,
-                        pendingDecision = decision
-                    )
+                val finishedSoFar = _uiState.value.players.count { it.finished }
+                val result = GameEngine.advancePlayer(active, spin, finishedSoFar)
+                val destTile = result.updatedPlayer.tileIndex
+                val turbo = _uiState.value.fastSpinTurbo
+
+                SoundEffects.playEngineHum(if (turbo) 320 else 650)
+
+                // Update logicalTileIndex to target tile; 3D canvas glides visualProgress along the spline
+                replacePlayer(active.copy(tileIndex = destTile))
+                awaitVisualArrival(active.id, destTile, result.visitedTiles.size, turboSpeed = turbo)
+
+                // Trigger space landing rewards, card draws & decisions ONLY AFTER car visually arrives
+                if (result.paydaysCollected > 0) {
+                    SoundEffects.playPaydayChime()
                 }
-            } else {
-                val burst = if (result.retirementBonus > 0) _uiState.value.confettiBurstId + 1 else _uiState.value.confettiBurstId
-                if (result.retirementBonus > 0) SoundEffects.playMilestoneFanfare()
-                val cashDelta = result.updatedPlayer.cash - active.cash
-                val cutscene = when {
-                    result.retirementBonus > 0 -> EventCutsceneData(
+                replacePlayer(result.updatedPlayer)
+                val newLogs = (_uiState.value.logs + result.logMessage).takeLast(40)
+
+                val decision = result.pendingDecision
+                if (decision is PendingDecision.LifeEventReveal) {
+                    val card = decision.card
+                    val cutscene = EventCutsceneData(
                         id = nextCutsceneId++,
-                        category = CutsceneCategory.PAYDAY_GOLD,
-                        title = "Retirement Bonus!",
-                        subtitle = "Finished #${result.updatedPlayer.finishOrder} at Retirement Estates!",
-                        cashDelta = result.retirementBonus
+                        category = GameEngine.classifyLifeEventCutscene(card),
+                        title = card.title,
+                        subtitle = card.description,
+                        cashDelta = card.cashDelta
                     )
-                    result.taxPaid > 0 -> EventCutsceneData(
-                        id = nextCutsceneId++,
-                        category = CutsceneCategory.TAX_OR_LOAN,
-                        title = "Taxes Due",
-                        subtitle = "Annual income tax assessment settled.",
-                        cashDelta = -result.taxPaid
-                    )
-                    result.paydaysCollected > 0 || (result.landedTileType == TileType.PAYDAY && cashDelta > 0) -> EventCutsceneData(
-                        id = nextCutsceneId++,
-                        category = CutsceneCategory.PAYDAY_GOLD,
-                        title = if (result.paydaysCollected > 1) "${result.paydaysCollected}x Payday Streak!" else "Payday Collected!",
-                        subtitle = "Salary paycheck deposited into your account.",
-                        cashDelta = cashDelta.coerceAtLeast(10_000)
-                    )
-                    else -> null
-                }
-                _uiState.update {
-                    it.copy(
-                        isMoving = false,
-                        lastActionBanner = result.logMessage,
-                        logs = newLogs,
-                        confettiBurstId = burst,
-                        activeCutscene = cutscene
-                    )
-                }
-                if (cutscene != null) {
-                    pendingAdvanceAfterCutscene = true
+                    _uiState.update {
+                        it.copy(
+                            isMoving = false,
+                            lastActionBanner = result.logMessage,
+                            logs = newLogs,
+                            pendingDecision = decision,
+                            activeCutscene = cutscene
+                        )
+                    }
+                } else if (decision != null) {
+                    _uiState.update {
+                        it.copy(
+                            isMoving = false,
+                            lastActionBanner = result.logMessage,
+                            logs = newLogs,
+                            pendingDecision = decision
+                        )
+                    }
                 } else {
-                    advanceToNextTurn()
+                    val burst = if (result.retirementBonus > 0) _uiState.value.confettiBurstId + 1 else _uiState.value.confettiBurstId
+                    if (result.retirementBonus > 0) SoundEffects.playMilestoneFanfare()
+                    val cashDelta = result.updatedPlayer.cash - active.cash
+                    val cutscene = when {
+                        result.retirementBonus > 0 -> EventCutsceneData(
+                            id = nextCutsceneId++,
+                            category = CutsceneCategory.PAYDAY_GOLD,
+                            title = "Retirement Bonus!",
+                            subtitle = "Finished #${result.updatedPlayer.finishOrder} at Retirement Estates!",
+                            cashDelta = result.retirementBonus
+                        )
+                        result.taxPaid > 0 -> EventCutsceneData(
+                            id = nextCutsceneId++,
+                            category = CutsceneCategory.TAX_OR_LOAN,
+                            title = "Taxes Due",
+                            subtitle = "Annual income tax assessment settled.",
+                            cashDelta = -result.taxPaid
+                        )
+                        result.paydaysCollected > 0 || (result.landedTileType == TileType.PAYDAY && cashDelta > 0) -> EventCutsceneData(
+                            id = nextCutsceneId++,
+                            category = CutsceneCategory.PAYDAY_GOLD,
+                            title = if (result.paydaysCollected > 1) "${result.paydaysCollected}x Payday Streak!" else "Payday Collected!",
+                            subtitle = "Salary paycheck deposited into your account.",
+                            cashDelta = cashDelta.coerceAtLeast(10_000)
+                        )
+                        else -> null
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isMoving = false,
+                            lastActionBanner = result.logMessage,
+                            logs = newLogs,
+                            confettiBurstId = burst,
+                            activeCutscene = cutscene
+                        )
+                    }
+                    if (cutscene != null) {
+                        pendingAdvanceAfterCutscene = true
+                    } else {
+                        advanceToNextTurn()
+                    }
                 }
+            } finally {
+                _uiState.update { it.copy(isMoving = false, isSpinning = false) }
             }
         }
     }
@@ -485,121 +523,127 @@ class SoloGameViewModel : ViewModel() {
     private fun runBotTurn(bot: PlayerState) {
         botTurnJob?.cancel()
         botTurnJob = viewModelScope.launch {
-            _uiState.update { it.copy(isBotThinking = true) }
-            val fast = _uiState.value.fastBotSpeed
-            val turbo = _uiState.value.fastSpinTurbo
-            val thinkDelay = if (fast) 260L else 900L
-            val resolveDelay = if (fast) 340L else 1200L
-            val hopDelay = when {
-                fast -> 24L
-                turbo -> 35L
-                else -> 85L
-            }
-            delay(thinkDelay)
+            try {
+                _uiState.update { it.copy(isBotThinking = true) }
+                val fast = _uiState.value.fastBotSpeed
+                val turbo = _uiState.value.fastSpinTurbo
+                val thinkDelay = if (fast) 240L else 700L
+                val resolveDelay = if (fast) 320L else 950L
+                delay(thinkDelay)
 
-            var workingBot = bot
-            if (workingBot.tileIndex == RoadOfFortuneBoard.START_TILE &&
-                workingBot.pathChoiceEnum == PathChoice.UNDECIDED
-            ) {
-                val path = GameEngine.chooseBotStartPath(workingBot.personalityEnum)
-                val (updated, pathMsg) = GameEngine.applyStartPathChoice(workingBot, path)
-                workingBot = updated
-                updatePlayerAndBanner(workingBot, pathMsg, clearDecision = false)
-                delay(if (fast) 180L else 550L)
-            }
+                var workingBot = bot
+                if (workingBot.tileIndex == RoadOfFortuneBoard.START_TILE &&
+                    workingBot.pathChoiceEnum == PathChoice.UNDECIDED
+                ) {
+                    val path = GameEngine.chooseBotStartPath(workingBot.personalityEnum)
+                    val (updated, pathMsg) = GameEngine.applyStartPathChoice(workingBot, path)
+                    workingBot = updated
+                    updatePlayerAndBanner(workingBot, pathMsg, clearDecision = false)
+                    delay(if (fast) 160L else 480L)
+                }
 
-            val spin = Random.nextInt(1, 11)
-            val finishedSoFar = _uiState.value.players.count { it.finished }
-            val result = GameEngine.advancePlayer(workingBot, spin, finishedSoFar)
+                val spin = Random.nextInt(1, 11)
+                val finishedSoFar = _uiState.value.players.count { it.finished }
+                val result = GameEngine.advancePlayer(workingBot, spin, finishedSoFar)
+                val destTile = result.updatedPlayer.tileIndex
 
-            _uiState.update { it.copy(lastSpin = spin) }
-            for (tileIdx in result.visitedTiles) {
-                replacePlayer(workingBot.copy(tileIndex = tileIdx))
-                SoundEffects.playWheelTick()
-                delay(hopDelay)
-            }
+                SoundEffects.playEngineHum(if (fast || turbo) 280 else 560)
+                _uiState.update {
+                    it.copy(
+                        isMoving = true,
+                        lastSpin = spin,
+                        lastActionBanner = "${workingBot.name} spun $spin! Driving..."
+                    )
+                }
 
-            if (result.paydaysCollected > 0) {
-                SoundEffects.playPaydayChime()
-            }
+                replacePlayer(workingBot.copy(tileIndex = destTile))
+                awaitVisualArrival(workingBot.id, destTile, result.visitedTiles.size, turboSpeed = fast || turbo)
+                _uiState.update { it.copy(isMoving = false) }
 
-            var finalBot = result.updatedPlayer
-            var finalMsg = result.logMessage
-            var burst = _uiState.value.confettiBurstId
+                if (result.paydaysCollected > 0) {
+                    SoundEffects.playPaydayChime()
+                }
 
-            when (val decision = result.pendingDecision) {
-                is PendingDecision.ChooseCareer -> {
-                    val picked = GameEngine.chooseBotCareer(finalBot.personalityEnum, decision.options)
-                    val (u, m) = GameEngine.applyCareerChoice(finalBot, picked)
-                    finalBot = u
-                    finalMsg = "${result.logMessage} -> $m"
-                    SoundEffects.playMilestoneFanfare()
-                }
-                PendingDecision.MarriageStop -> {
-                    val giftSpin = Random.nextInt(1, 11)
-                    val (u, m) = GameEngine.applyMarriage(finalBot, giftSpin)
-                    finalBot = u
-                    finalMsg = "${result.logMessage} -> $m"
-                    SoundEffects.playMilestoneFanfare()
-                }
-                is PendingDecision.BuyHouseStop -> {
-                    val house = GameEngine.chooseBotHouse(finalBot, decision.options)
-                    val (u, m) = GameEngine.applyHousePurchase(finalBot, house)
-                    finalBot = u
-                    finalMsg = "${result.logMessage} -> $m"
-                    if (house != null) SoundEffects.playMilestoneFanfare()
-                }
-                PendingDecision.FamilySpinStop -> {
-                    val fSpin = Random.nextInt(1, 11)
-                    val (u, m) = GameEngine.applyFamilySpin(finalBot, fSpin)
-                    finalBot = u
-                    finalMsg = "${result.logMessage} -> $m"
-                    SoundEffects.playMilestoneFanfare()
-                }
-                is PendingDecision.LifeEventReveal -> {
-                    val (u, m) = GameEngine.applyLifeEvent(finalBot, decision.card)
-                    finalBot = u
-                    finalMsg = m
-                    SoundEffects.playEventPop(decision.card.isGood)
-                }
-                is PendingDecision.StockInvestChoice -> {
-                    val invest = GameEngine.chooseBotStockInvest(finalBot)
-                    val mSpin = Random.nextInt(1, 11)
-                    val (u, m) = GameEngine.applyStockInvestment(finalBot, invest, mSpin)
-                    SoundEffects.playEventPop(u.cash >= finalBot.cash)
-                    finalBot = u
-                    finalMsg = "${result.logMessage} -> $m"
-                }
-                is PendingDecision.NightSchoolChoice -> {
-                    val enroll = GameEngine.chooseBotNightSchool(finalBot)
-                    val (u, m) = GameEngine.applyNightSchool(finalBot, enroll)
-                    finalBot = u
-                    finalMsg = "${result.logMessage} -> $m"
-                    if (enroll) SoundEffects.playMilestoneFanfare()
-                }
-                null -> {
-                    if (result.retirementBonus > 0) {
+                var finalBot = result.updatedPlayer
+                var finalMsg = result.logMessage
+                var burst = _uiState.value.confettiBurstId
+
+                when (val decision = result.pendingDecision) {
+                    is PendingDecision.ChooseCareer -> {
+                        val picked = GameEngine.chooseBotCareer(finalBot.personalityEnum, decision.options)
+                        val (u, m) = GameEngine.applyCareerChoice(finalBot, picked)
+                        finalBot = u
+                        finalMsg = "${result.logMessage} -> $m"
                         SoundEffects.playMilestoneFanfare()
-                        burst++
                     }
+                    PendingDecision.MarriageStop -> {
+                        val giftSpin = Random.nextInt(1, 11)
+                        val (u, m) = GameEngine.applyMarriage(finalBot, giftSpin)
+                        finalBot = u
+                        finalMsg = "${result.logMessage} -> $m"
+                        SoundEffects.playMilestoneFanfare()
+                    }
+                    is PendingDecision.BuyHouseStop -> {
+                        val house = GameEngine.chooseBotHouse(finalBot, decision.options)
+                        val (u, m) = GameEngine.applyHousePurchase(finalBot, house)
+                        finalBot = u
+                        finalMsg = "${result.logMessage} -> $m"
+                        if (house != null) SoundEffects.playMilestoneFanfare()
+                    }
+                    PendingDecision.FamilySpinStop -> {
+                        val fSpin = Random.nextInt(1, 11)
+                        val (u, m) = GameEngine.applyFamilySpin(finalBot, fSpin)
+                        finalBot = u
+                        finalMsg = "${result.logMessage} -> $m"
+                        SoundEffects.playMilestoneFanfare()
+                    }
+                    is PendingDecision.LifeEventReveal -> {
+                        val (u, m) = GameEngine.applyLifeEvent(finalBot, decision.card)
+                        finalBot = u
+                        finalMsg = m
+                        SoundEffects.playEventPop(decision.card.isGood)
+                    }
+                    is PendingDecision.StockInvestChoice -> {
+                        val invest = GameEngine.chooseBotStockInvest(finalBot)
+                        val mSpin = Random.nextInt(1, 11)
+                        val (u, m) = GameEngine.applyStockInvestment(finalBot, invest, mSpin)
+                        SoundEffects.playEventPop(u.cash >= finalBot.cash)
+                        finalBot = u
+                        finalMsg = "${result.logMessage} -> $m"
+                    }
+                    is PendingDecision.NightSchoolChoice -> {
+                        val enroll = GameEngine.chooseBotNightSchool(finalBot)
+                        val (u, m) = GameEngine.applyNightSchool(finalBot, enroll)
+                        finalBot = u
+                        finalMsg = "${result.logMessage} -> $m"
+                        if (enroll) SoundEffects.playMilestoneFanfare()
+                    }
+                    null -> {
+                        if (result.retirementBonus > 0) {
+                            SoundEffects.playMilestoneFanfare()
+                            burst++
+                        }
+                    }
+                    PendingDecision.ChooseStartPath -> Unit
                 }
-                PendingDecision.ChooseStartPath -> Unit
-            }
 
-            val updatedPlayers = _uiState.value.players.map { if (it.id == finalBot.id) finalBot else it }
-            val updatedLogs = (_uiState.value.logs + finalMsg).takeLast(40)
-            _uiState.update {
-                it.copy(
-                    players = updatedPlayers,
-                    lastActionBanner = finalMsg,
-                    logs = updatedLogs,
-                    confettiBurstId = burst
-                )
-            }
+                val updatedPlayers = _uiState.value.players.map { if (it.id == finalBot.id) finalBot else it }
+                val updatedLogs = (_uiState.value.logs + finalMsg).takeLast(40)
+                _uiState.update {
+                    it.copy(
+                        players = updatedPlayers,
+                        lastActionBanner = finalMsg,
+                        logs = updatedLogs,
+                        confettiBurstId = burst
+                    )
+                }
 
-            delay(resolveDelay)
-            _uiState.update { it.copy(isBotThinking = false) }
-            advanceToNextTurn()
+                delay(resolveDelay)
+                _uiState.update { it.copy(isBotThinking = false) }
+                advanceToNextTurn()
+            } finally {
+                _uiState.update { it.copy(isBotThinking = false, isMoving = false) }
+            }
         }
     }
 }
